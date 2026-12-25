@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "ytdlp-interface link",
+  "version": "0.1.0",
+  "description": "Send the current video, with a time range, to the ytdlp-interface download app.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsYvU6QdpomQvvtUoBnAxuav4uhdpZLe+igeRmngKDprW3XVGCfKtVOzYXl123GaTSMM+RxVacSdgvezfkl6gnEy4bMtwgpUdOS8h7fF72KAoTlbAs2okmaiWyJaaboO/L8ZZxb8Gl2181UUYO1A8WtStLTRKXDuElKn7rNeWIK1Zjk8MqQ0jMjPXOlwHut0rD7brkQmwKOfBPE9bcpV6Fd02xuFpexxR/WgeqkXF1TrFmugbq0hfiAKgeeaNtaZiigkaNIjGqvzHjbyeGKhtwuy872Ueu+7iru9sBRyjoyDrzIdXR+xNk9in1xcwt+CKlb8nxKgWUagVtGgej3kSUQIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtu.be/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Send to ytdlp-interface"
+  }
+}

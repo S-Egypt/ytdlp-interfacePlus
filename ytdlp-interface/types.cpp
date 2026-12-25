@@ -1,4 +1,4 @@
-#include "types.hpp"
+﻿#include "types.hpp"
 #include "icons.hpp"
 #include "util.hpp"
 #include "gui.hpp"
@@ -381,6 +381,18 @@ void settings_t::to_jpreset(nlohmann::json &j) const
 	j["fmt1"] = to_utf8(fmt1);
 	j["fmt2"] = to_utf8(fmt2);
 	j["ratelim"] = ratelim;
+	j["max_tbr"] = max_tbr;
+	j["cookie_profile"] = cookie_profile;
+	j["max_retries"] = max_retries;
+	j["merge_sections"] = merge_sections;
+	j["merge_mode"] = merge_mode;
+	{
+		nlohmann::json sp = nlohmann::json::array();
+		for(const auto &[host, preset] : site_profiles)
+			sp.push_back(nlohmann::json::object({{"host", host}, {"preset", preset}}));
+		j["site_profiles"] = sp;
+	}
+	j["archive_path"] = nana::to_utf8(archive_path.wstring());
 	j["ratelim_unit"] = ratelim_unit;
 	j["cbsubs"] = cbsubs;
 	j["cbthumb"] = cbthumb;
@@ -445,6 +457,17 @@ void settings_t::from_jpreset(const nlohmann::json &j)
 	fmt1 = to_wstring(j["fmt1"].get<std::string>());
 	fmt2 = to_wstring(j["fmt2"].get<std::string>());
 	ratelim = j["ratelim"];
+	max_tbr = j.value("max_tbr", 0.0);
+	cookie_profile = j.value("cookie_profile", std::string {});
+	max_retries = j.value("max_retries", 3u);
+	merge_sections = j.value("merge_sections", false);
+	merge_mode = j.value("merge_mode", 0u);
+	site_profiles.clear();
+	if(j.contains("site_profiles") && j["site_profiles"].is_array())
+		for(const auto &e : j["site_profiles"])
+			if(e.is_object())
+				site_profiles.emplace_back(e.value("host", std::string {}), e.value("preset", std::string {}));
+	archive_path = nana::to_wstring(j.value("archive_path", std::string {}));
 	ratelim_unit = j["ratelim_unit"];
 	cbsubs = j["cbsubs"];
 	cbthumb = j["cbthumb"];
@@ -524,6 +547,8 @@ void settings_t::from_preset(const settings_t &p)
 	fmt1 = p.fmt1;
 	fmt2 = p.fmt2;
 	ratelim = p.ratelim;
+	max_tbr = p.max_tbr;
+	cookie_profile = p.cookie_profile;
 	ratelim_unit = p.ratelim_unit;
 	cbsubs = p.cbsubs;
 	cbthumb = p.cbthumb;
@@ -581,6 +606,8 @@ bool settings_t::equals_preset(const settings_t &p)
 		outpath == p.outpath &&
 		fmt1 == p.fmt1 &&
 		fmt2 == p.fmt2 &&
+		max_tbr == p.max_tbr &&
+		cookie_profile == p.cookie_profile &&
 		ratelim == p.ratelim &&
 		ratelim_unit == p.ratelim_unit &&
 		cbsubs == p.cbsubs &&
@@ -675,6 +702,8 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["fmt1"] = to_utf8(fmt1);
 	j["fmt2"] = to_utf8(fmt2);
 	j["ratelim"] = ratelim;
+	j["max_tbr"] = max_tbr;
+	j["cookie_profile"] = cookie_profile;
 	j["com_chap"] = com_chap;
 	j["ratelim_unit"] = ratelim_unit;
 	j["cbsubs"] = cbsubs;
@@ -784,6 +813,8 @@ void settings_t::from_json(const nlohmann::json &j)
 	fmt1 = to_wstring(j["fmt1"].get<std::string>());
 	fmt2 = to_wstring(j["fmt2"].get<std::string>());
 	ratelim = j["ratelim"];
+	max_tbr = j.value("max_tbr", 0.0);
+	cookie_profile = j.value("cookie_profile", std::string {});
 	ratelim_unit = j["ratelim_unit"];
 	if(j.contains("cbkeyframes")) // v1.1
 	{

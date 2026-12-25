@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ytdlp-interface</title>
+<style>
+  body { font: 13px "Segoe UI", sans-serif; width: 300px; margin: 10px; color: #222; }
+  label { display: block; margin-top: 8px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 4px; }
+  .row { display: flex; gap: 6px; margin-top: 6px; }
+  button { padding: 5px 10px; cursor: pointer; }
+  #status { margin-top: 10px; min-height: 16px; }
+  .ok { color: #1b6e2c; } .err { color: #a11; }
+  .muted { color: #666; font-size: 11px; word-break: break-all; }
+</style>
+</head>
+<body>
+  <div class="muted" id="url">Loading page...</div>
+  <label><input type="checkbox" id="whole"> Whole video (no section)</label>
+  <div id="range">
+    <label>Start (h:mm:ss or seconds)
+      <div class="row"><input type="text" id="start" placeholder="0:00"><button id="fromNow" title="Use the current video time">Now</button></div>
+    </label>
+    <label>End (blank or "end" = to the end)
+      <div class="row"><input type="text" id="end" placeholder="end"><button id="endNow" title="Use the current video time">Now</button></div>
+    </label>
+  </div>
+  <div class="row"><button id="send">Send to app</button><button id="ping">Check connection</button></div>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

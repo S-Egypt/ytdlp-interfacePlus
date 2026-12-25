@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <thread>
 #include <sstream>
@@ -105,7 +105,7 @@ private:
 		std::vector<bool> playlist_selection;
 		std::vector<std::pair<std::wstring, std::wstring>> sections;
 		std::wstring url, strfmt, fmt1, fmt2, playsel_string, cmdinfo, playlist_vid_cmdinfo;
-		std::string media_title, argset, rate, progtext, sub_langs, sub_format;
+		std::string media_title, argset, rate, progtext, sub_langs, sub_format, preset_name;
 		std::thread dl_thread, info_thread;
 		DWORD dl_thread_id {0}, info_thread_id {0};
 		unsigned idx_error {0}, ratelim_unit {0}, com_chap {0}, prog_amount {1000}, progval {0}, progval_shadow {0};
@@ -286,6 +286,10 @@ private:
 	void fm_json(nana::window parent = nullptr, const nlohmann::json *j = nullptr, const std::string key_path_to_expand = "");
 	void fm_sections();
 	void fm_playlist();
+	bool fm_playlist_rules(std::string &rules);
+	nana::timer inbox_timer;
+	void poll_inbox();
+	void split_playlist_into_queue(std::wstring url, size_t count, const std::string &rules_text);
 	void fm_formats();
 	void fm_subs();
 	void fm_suspend();

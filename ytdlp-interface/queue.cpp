@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "queue_rules.hpp"
 #include "queue_access.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
@@ -440,28 +441,19 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						mitem.enabled(false);
 						vidsel_item = {&m, mitem.index()};
 					}
-					else m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
+					else
 					{
-						lbq.item_from_value(url).select(false);
-						url_of_item_to_delete = url;
-						lbq.auto_draw(false);
-						auto cat {lbq.append(item.text(2))};
-						cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
-						std::wstring first_url_in_list;
-						for(unsigned n {0}; n < count; n++)
+						m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
 						{
-							if(bottom.playlist_selection[n])
-							{
-								auto url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
-								if(!n) first_url_in_list = url;
-								add_url(url, false, false, cat.position());
-							}
-						}
-						queue_save();
-						if(!first_url_in_list.empty())
-							lbq_erase_url_to_select = first_url_in_list;
-						lbq.auto_draw(true);
-					});
+							split_playlist_into_queue(url, count, "");
+						});
+						m.append("Split playlist with section rules...", [&, count, url](menu::item_proxy)
+						{
+							std::string rules;
+							if(fm_playlist_rules(rules))
+								split_playlist_into_queue(url, count, rules);
+						});
+					}
 				}
 				else if(bottom.is_yttab)
 				{
@@ -546,6 +538,25 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			});
 			if(multiple_items)
 			{
+				{
+					std::vector<std::string> statuses;
+					std::vector<std::wstring> urls;
+					for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+						for(auto it : lbq.at(cat))
+						{
+							statuses.push_back(it.text(3));
+							urls.push_back(it.value<lbqval_t>().url);
+						}
+					const auto targets {queue_rules::bulk_targets(statuses, queue_rules::bulk_action::retry_errors)};
+					if(!targets.empty())
+						m.append("Retry failed items (" + std::to_string(targets.size()) + ")", [this, urls, targets](menu::item_proxy)
+						{
+							for(auto idx : targets)
+								lbq.item_from_value(urls[idx]).text(3, "queued");
+							lbq.refresh_theme();
+							queue_save();
+						});
+				}
 				if(!startable.empty())
 				{
 					m.append("Start all", [&](menu::item_proxy)
@@ -1354,4 +1365,59 @@ void GUI::queue_remove_item(std::wstring url, bool save)
 			});
 		}
 	}
+}
+
+
+void GUI::split_playlist_into_queue(std::wstring url, size_t count, const std::string &rules_text)
+{
+	auto &bottom {bottoms.at(url)};
+	const bool use_rules {!rules_text.empty()};
+	std::vector<queue_rules::entry_rule> rules;
+	if(use_rules)
+	{
+		std::string err;
+		auto parsed {queue_rules::parse_rules(rules_text, &err)};
+		if(!parsed)
+		{
+			(::widgets::msgbox {*this, "ytdlp-interface - playlist section rules"}.icon(nana::msgbox::icon_error) << err)();
+			return;
+		}
+		rules = std::move(*parsed);
+	}
+
+	lbq.item_from_value(url).select(false);
+	url_of_item_to_delete = url;
+	lbq.auto_draw(false);
+	auto item {lbq.item_from_value(url)};
+	auto cat {lbq.append(item.text(2))};
+	cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
+	std::wstring first_url_in_list;
+	for(unsigned n {0}; n < count; n++)
+	{
+		if(!bottom.playlist_selection[n]) continue;
+
+		bool matched {false};
+		std::vector<queue_rules::range> secs;
+		if(use_rules)
+		{
+			secs = queue_rules::sections_for(rules, n + 1, &matched);
+			if(!matched) continue; // no rule covers this entry
+		}
+
+		auto child_url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
+		if(!n) first_url_in_list = child_url;
+		add_url(child_url, false, false, cat.position());
+		if(use_rules && bottoms.contains(child_url))
+		{
+			auto &child {bottoms.at(child_url)};
+			child.sections.clear();
+			for(const auto &r : secs)
+				child.sections.emplace_back(to_wstring(queue_rules::to_timestring(r.start)),
+					r.end < 0 ? std::wstring {} : to_wstring(queue_rules::to_timestring(r.end)));
+		}
+	}
+	queue_save();
+	if(!first_url_in_list.empty())
+		lbq_erase_url_to_select = first_url_in_list;
+	lbq.auto_draw(true);
 }

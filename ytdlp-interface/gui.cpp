@@ -1,5 +1,12 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
+#include "format_cap.hpp"
+#include "retry_policy.hpp"
+#include "disk_check.hpp"
+#include "site_profiles.hpp"
+#include "merge_job.hpp"
+#include "browser/inbox_reader.hpp"
+#include "cookie_profiles.hpp"
 #include "icons.hpp"
 
 #include <regex>
@@ -19,6 +26,9 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 {
 	using namespace nana;
 	main_thread_id = std::this_thread::get_id();
+	inbox_timer.interval(std::chrono::milliseconds {2000});
+	inbox_timer.elapse([this] { poll_inbox(); });
+	inbox_timer.start();
 
 	make_message_handlers();
 	pwr_can_shutdown = util::pwr_enable_shutdown_privilege();
@@ -319,6 +329,25 @@ bool GUI::process_queue_item(std::wstring url)
 			}
 		}
 
+		// Per-job preset: an explicit job preset wins, then a site profile, then the current settings.
+		// The settings are restored (conf_guard) before the worker thread starts, so the worker never sees the swap.
+		struct conf_scope
+		{
+			std::optional<settings_t> saved;
+			void restore() { if(saved) { GUI::conf = std::move(*saved); saved.reset(); } }
+			~conf_scope() { restore(); }
+		} conf_guard;
+		{
+			std::string profile {bottom.preset_name};
+			if(profile.empty()) profile = site_profiles::match(nana::to_utf8(url), conf.site_profiles);
+			if(!profile.empty() && conf_presets.contains(profile))
+			{
+				conf_guard.saved = conf;
+				conf.from_preset(conf_presets[profile]);
+				tbpipe.append(url, "[GUI] using preset \"" + profile + "\"\n");
+			}
+		}
+
 		std::wstring cmd {L'\"' + conf.ytdlp_path.wstring() + L'\"'};
 
 		if(conf.cb_aria)
@@ -341,7 +370,7 @@ bool GUI::process_queue_item(std::wstring url)
 		}
 
 		if(conf.com_cookies)
-			cmd += L" --cookies-from-browser " + com_cookies_options[conf.com_cookies] + nana::to_wstring(conf.cookie_options);
+			cmd += L" --cookies-from-browser " + cookie_profiles::browser_arg(com_cookies_options[conf.com_cookies], nana::to_wstring(conf.cookie_profile)) + nana::to_wstring(conf.cookie_options);
 		else if(conf.cb_cookies && !conf.cookies_path.empty())
 			cmd += L" --cookies \"" + conf.cookies_path.wstring() + L"\"";
 
@@ -420,6 +449,13 @@ bool GUI::process_queue_item(std::wstring url)
 					}
 				}
 
+				// Max bitrate fallback: if the default height exceeds conf.max_tbr, use the next lower height.
+				if(conf.max_tbr > 0 && cmd.find(L" -f ") == std::wstring::npos && bottom.vidinfo_contains("formats"))
+				{
+					if(const int h {format_cap::fallback_height(bottom.vidinfo["formats"], conf.max_tbr)}; h > 0)
+						cmd += L" -f \"" + nana::to_wstring(format_cap::selector_for_height(h)) + L"\"";
+				}
+
 				if(conf.pref_video == 3 && bottom.vidinfo_contains("vcodec") && bottom.vidinfo["vcodec"] != "none")
 					cmd += L" --remux-video mkv";
 
@@ -484,6 +520,8 @@ bool GUI::process_queue_item(std::wstring url)
 			cmd += L"--embed-thumbnail ";
 		if(bottom.cbtime && argset.find("--no-mtime") == -1)
 			cmd += L"--no-mtime ";
+		if(!conf.archive_path.empty() && argset.find("--download-archive") == -1)
+			cmd += L"--download-archive \"" + conf.archive_path.wstring() + L"\" ";
 		if(bottom.cbkeyframes && argset.find("--force-keyframes-at-cuts") == -1)
 			cmd += L"--force-keyframes-at-cuts ";
 		if(!conf.ffmpeg_path.empty() && conf.ffmpeg_path != conf.ytdlp_path.parent_path())
@@ -681,6 +719,7 @@ bool GUI::process_queue_item(std::wstring url)
 		if(bottom.dl_thread.joinable())
 			bottom.dl_thread.detach();
 
+		conf_guard.restore();
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
 			queue_access::worker access;
@@ -890,17 +929,82 @@ bool GUI::process_queue_item(std::wstring url)
 				i_taskbar->SetProgressState(hwnd, TBPF_NORMAL);
 			lbq.set_line_text(url, {"", "", "started", "", "", "", "", ""});
 
-			auto cb_append = [url, this](std::string text, bool keyword)
+			// Free-space check: refuse to start if the estimated size will not fit.
+			if(bottom.vidinfo_contains("formats"))
+			{
+				const double dur {bottom.vidinfo_contains("duration") && bottom.vidinfo["duration"].is_number() ? bottom.vidinfo["duration"].get<double>() : 0.0};
+				const auto est {format_cap::estimate_download_bytes(bottom.vidinfo["formats"], dur)};
+				std::uint64_t free_now {0};
+				if(!disk_check::has_room(bottom.outpath, est, free_now))
+				{
+					tbpipe.append(url, "\n[GUI] not enough free space in " + nana::to_utf8(bottom.outpath.wstring()) + ": about " +
+						std::to_string(disk_check::required_bytes(est) >> 20) + " MiB needed, " + std::to_string(free_now >> 20) + " MiB free. Free up space and start again.\n");
+					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
+					if(qurl == url)
+						btndl.caption("Start download");
+					bottom.started = false;
+					working = false;
+					if(bottom.dl_thread.joinable())
+						bottom.dl_thread.detach();
+					return;
+				}
+			}
+
+			// Per-job log: appended to logs/<key>.log next to the settings file.
+			std::string tail;
+			std::mutex tail_mx;
+			std::ofstream joblog;
+			{
+				std::error_code log_ec;
+				const auto logdir {confpath.parent_path() / "logs"};
+				fs::create_directories(logdir, log_ec);
+				joblog.open(logdir / (queue_storage::key(nana::to_utf8(url)) + ".log"), std::ios::app | std::ios::binary);
+				if(joblog.is_open())
+					joblog << "\n=== " << nana::to_utf8(display_cmd) << "\n";
+			}
+
+			auto cb_append = [url, this, &tail, &tail_mx, &joblog](std::string text, bool keyword)
 			{
 				if(keyword)
 					outbox.set_keyword(text);
 				else outbox.append(url, text);
+				{
+					std::lock_guard<std::mutex> lk {tail_mx};
+					tail += text;
+					if(tail.size() > 4096)
+						tail.erase(0, tail.size() - 4096);
+				}
+				if(joblog.is_open())
+					joblog << text;
 			};
 			bottom.printed_path.clear();
 			bottom.merger_path.clear();
 			bottom.download_path.clear();
 			auto outpath {bottom.outpath};
-			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
+			// Retry transient failures with backoff. The archive file stops completed items from being downloaded again.
+			std::string res;
+			for(unsigned attempt {1};; ++attempt)
+			{
+				{
+					std::lock_guard<std::mutex> lk {tail_mx};
+					tail.clear();
+				}
+				res = util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string());
+				std::string last;
+				{
+					std::lock_guard<std::mutex> lk {tail_mx};
+					last = tail;
+				}
+				if(!retry_policy::should_retry(attempt, conf.max_retries, last, working.load()))
+					break;
+				const auto wait {retry_policy::backoff_seconds(attempt)};
+				tbpipe.append(url, "\n[GUI] transient error, retry " + std::to_string(attempt) + " of " + std::to_string(conf.max_retries) +
+					" in " + std::to_string(wait) + " s\n");
+				for(unsigned ms {0}; ms < wait * 1000 && working.load(); ms += 200)
+					std::this_thread::sleep_for(std::chrono::milliseconds {200});
+				if(!working.load())
+					break;
+			}
 			bottom.received_procmsg = false;
 			std::set<fs::path> outputs;
 			bool paths_valid = true;
@@ -932,6 +1036,35 @@ bool GUI::process_queue_item(std::wstring url)
 				outputs.size() == static_cast<size_t>(expected_files);
 			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
 				queue_write_failed = true;
+
+			// Merge section files into one file. Stream copy first; re-encode if the copy fails.
+			if(verified && conf.merge_sections && outputs.size() > 1)
+			{
+				std::vector<fs::path> pieces {outputs.begin(), outputs.end()};
+				pieces = merge_job::order_pieces(pieces);
+				const auto &first {pieces.front()};
+				const auto out {first.parent_path() / (merge_job::base_name(first.stem().string()) + " merged" + first.extension().string())};
+				const auto listfile {fs::temp_directory_path() / ("ytd_merge_" + queue_storage::key(nana::to_utf8(url)) + ".txt")};
+				{
+					std::ofstream lf {listfile, std::ios::binary | std::ios::trunc};
+					lf << merge_job::concat_list(pieces);
+				}
+				const auto ff {conf.ffmpeg_path.empty() ? fs::path {"ffmpeg.exe"} : conf.ffmpeg_path / "ffmpeg.exe"};
+				const auto list_u8 {nana::to_utf8(listfile.wstring())}, out_u8 {nana::to_utf8(out.wstring())};
+				std::error_code merge_ec;
+				tbpipe.append(url, "\n[GUI] merging " + std::to_string(pieces.size()) + " sections\n");
+				util::run_piped_process(L'"' + ff.wstring() + L"\" " + nana::to_wstring(
+					conf.merge_mode == 0 ? frame_capture::merge_copy_args(list_u8, out_u8) : frame_capture::merge_reencode_args(list_u8, out_u8)));
+				if(conf.merge_mode == 0 && !fs::exists(out, merge_ec))
+				{
+					tbpipe.append(url, "[GUI] stream copy failed, re-encoding\n");
+					util::run_piped_process(L'"' + ff.wstring() + L"\" " + nana::to_wstring(frame_capture::merge_reencode_args(list_u8, out_u8)));
+				}
+				if(fs::exists(out, merge_ec))
+					tbpipe.append(url, "[GUI] merged file: " + out_u8 + "\n");
+				else tbpipe.append(url, "[GUI] merge failed; the section files were kept\n");
+				fs::remove(listfile, merge_ec);
+			}
 			if(working && res != "failed" && !verified)
 				tbpipe.append(url, "\n[GUI] Output files could not be confirmed. Keeping this item in the queue.\n");
 
@@ -1206,7 +1339,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					fmt_sort = strpref + L"\" ";
 
 				if(conf.com_cookies)
-					cookies = L" --cookies-from-browser " + com_cookies_options[conf.com_cookies] + nana::to_wstring(conf.cookie_options) + L" ";
+					cookies = L" --cookies-from-browser " + cookie_profiles::browser_arg(com_cookies_options[conf.com_cookies], nana::to_wstring(conf.cookie_profile)) + nana::to_wstring(conf.cookie_options) + L" ";
 				else if(conf.cb_cookies && !conf.cookies_path.empty())
 					cookies = L" --cookies \"" + conf.cookies_path.wstring() + L"\" ";
 
@@ -2605,4 +2738,21 @@ HRESULT STDMETHODCALLTYPE GUI::Drop(IDataObject *pDataObj, DWORD, POINTL, DWORD*
 	l_url.events().mouse_up.emit({}, l_url);
 	util::set_clipboard_text(hwnd, drop_cliptext_temp);
 	return S_OK;
+}
+
+// Browser requests land in the inbox folder (written by ytdlp-interface-host.exe). Add each one to the queue.
+void GUI::poll_inbox()
+{
+	for(const auto &req : inbox_reader::scan(inbox_reader::default_inbox_dir()))
+	{
+		const auto url {nana::to_wstring(req.url)};
+		add_url(url);
+		if(!req.sections.empty() && bottoms.contains(url))
+		{
+			auto &b {bottoms.at(url)};
+			b.sections.clear();
+			for(const auto &sec : req.sections)
+				b.sections.emplace_back(nana::to_wstring(sec.start), nana::to_wstring(sec.end == "end" ? std::string {} : sec.end));
+		}
+	}
 }

@@ -326,6 +326,13 @@ void GUI::gui_bottom::from_json(const nlohmann::json &j)
 		playlist_vid_cmdinfo = to_wstring(j.at("playlist_vid_cmdinfo").get<std::string>());
 	if(j.contains("idx_error"))
 		idx_error = j.at("idx_error").get<int>();
+	if(j.contains("sections") && j["sections"].is_array())
+	{
+		sections.clear();
+		for(const auto &e : j["sections"])
+			if(e.is_object())
+				sections.emplace_back(to_wstring(e.value("start", std::string {})), to_wstring(e.value("end", std::string {})));
+	}
 	if(j.contains("is_yttab"))
 		is_yttab = j.at("is_yttab");
 	if(j.contains("is_ytplaylist"))
@@ -375,6 +382,13 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 		j["vidinfo"] = vidinfo;
 	if(!playlist_info.empty())
 		j["playlist_info"] = playlist_info;
+	if(!sections.empty())
+	{
+		nlohmann::json js = nlohmann::json::array();
+		for(const auto &sec : sections)
+			js.push_back(nlohmann::json::object({{"start", to_utf8(sec.first)}, {"end", to_utf8(sec.second)}}));
+		j["sections"] = js;
+	}
 	if(!strfmt.empty())
 	{
 		j["strfmt"] = to_utf8(strfmt);

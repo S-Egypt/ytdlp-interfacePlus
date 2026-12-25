@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <chrono>
 #include <unordered_set>
@@ -112,7 +112,13 @@ struct settings_t
 	std::vector<std::pair<std::string, std::vector<std::string>>> unfinished_queue_items;
 	std::unordered_set<std::wstring> outpaths;
 	std::map<std::wstring, std::string> playsel_strings;
-	double ratelim {0}, contrast {.1};
+	double ratelim {0}, contrast {.1}, max_tbr {0};
+	unsigned max_retries {3};
+	std::filesystem::path archive_path;
+	std::vector<std::pair<std::string, std::string>> site_profiles; // host rule -> preset name
+	std::string cookie_profile; // browser profile folder, e.g. "Default" or "Profile 1"
+	bool merge_sections {false};
+	unsigned merge_mode {0}; // 0 = stream copy (fast), 1 = re-encode (exact)
 	unsigned ratelim_unit {1}, pref_res {0}, pref_video {0}, pref_audio {0}, cbtheme {2}, max_argsets {10}, max_outpaths {10},
 		max_concurrent_downloads {1}, output_buffer_size {30000}, pref_vcodec {0}, pref_acodec {0}, com_chap {0}, com_cookies {0},
 		max_data_threads {4}, ytdlp_update_channel {1}, esckey_action {2};

@@ -1,4 +1,6 @@
 ﻿#include "gui.hpp"
+#include "tool_check.hpp"
+#include "browser/browser_install.hpp"
 #pragma warning (disable: 4244)
 
 
@@ -54,6 +56,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 				auto newself {target_dir / "ytdlp-interface.exe"};
 				ShellExecuteW(NULL, L"open", newself.wstring().data(), L"cleanup", NULL, SW_SHOW);
 			}
+			LocalFree(argv);
+			return 0;
+		}
+		else if(first_arg == L"install-browser-link" && argc > 2)
+		{
+			// Usage: ytdlp-interface.exe install-browser-link <extension id>
+			const auto msg {browser_install::install(appdir, nana::to_utf8(argv[2]))};
+			::MessageBoxW(nullptr, msg.c_str(), L"ytdlp-interface", MB_OK);
 			LocalFree(argv);
 			return 0;
 		}
@@ -128,7 +138,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
 	fs::path confpath {util::get_sys_folder(FOLDERID_RoamingAppData) + L"\\ytdlp-interface.json"};
 	auto appdir_confpath {appdir / "ytdlp-interface.json"};
-	if(util::is_dir_writable(appdir))
+	// portable.txt next to the exe forces settings into the app folder and never reads or writes the roaming profile.
+	const bool portable {fs::exists(appdir / "portable.txt", ec)};
+	if(portable)
+		confpath = appdir_confpath;
+	else if(util::is_dir_writable(appdir))
 	{
 		if(fs::exists(confpath) && !fs::exists(appdir_confpath))
 		{
@@ -171,6 +185,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	else GUI::conf.outpath = util::get_sys_folder(FOLDERID_Downloads);
 
 	jconf.clear();
+
+	{
+		const auto missing {tool_check::check(GUI::conf.ytdlp_path.parent_path(), GUI::conf.ffmpeg_path, appdir)};
+		if(!missing.empty())
+		{
+			bool any_required {false};
+			for(const auto &m : missing) any_required = any_required || m.required;
+			msgbox mbox {any_required ? "ytdlp-interface - required tools missing" : "ytdlp-interface - optional tools missing"};
+			mbox.icon(any_required ? msgbox::icon_error : msgbox::icon_information);
+			(mbox << "These tools were not found. Place them in the folder shown, or set the path in Settings:\n\n" << tool_check::describe(missing))();
+		}
+	}
 
 	GUI gui;
 	gui.confpath = confpath;

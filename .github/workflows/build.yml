@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Extract dependencies (nana, bit7z, libs)
+        shell: pwsh
+        run: 7z x "ytdlp-interface dependencies.7z" -y
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up the MSVC compiler for the host build
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build the main app (Release x64)
+        shell: pwsh
+        run: msbuild "ytdlp-interface\ytdlp-interface.sln" /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+
+      - name: Build the native host
+        shell: pwsh
+        working-directory: ytdlp-interface\browser
+        run: .\build_host.bat
+
+      - name: Collect outputs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "ytdlp-interface\x64\Release\ytdlp-interface.exe" dist\
+          Copy-Item "ytdlp-interface\browser\ytdlp-interface-host.exe" dist\
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ytdlp-interface-win64
+          path: dist/
+          if-no-files-found: error

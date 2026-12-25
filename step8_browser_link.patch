@@ -1,0 +1,2560 @@
+diff --git a/ytdlp-interface/browser/browser_install.hpp b/ytdlp-interface/browser/browser_install.hpp
+new file mode 100644
+index 0000000..e6aeb4f
+--- /dev/null
++++ b/ytdlp-interface/browser/browser_install.hpp
+@@ -0,0 +1,50 @@
++#pragma once
++
++// Windows registration for Chrome and Edge native messaging.
++// Writes the manifest next to the host exe and points HKCU at it. Per-user, no admin rights needed.
++
++#include <filesystem>
++#include <fstream>
++#include <string>
++
++#include <windows.h>
++
++#include "browser_manifest.hpp"
++
++namespace browser_install
++{
++	namespace fs = std::filesystem;
++
++	inline bool set_registry_default(const std::wstring &key_path, const std::wstring &value)
++	{
++		HKEY key {nullptr};
++		if(RegCreateKeyExW(HKEY_CURRENT_USER, key_path.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
++			return false;
++		const auto bytes {static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))};
++		const auto rc {RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE *>(value.c_str()), bytes)};
++		RegCloseKey(key);
++		return rc == ERROR_SUCCESS;
++	}
++
++	// Writes manifest + registry entries for Chrome and Edge. Returns a message for the user.
++	inline std::wstring install(const fs::path &app_dir, const std::string &extension_id)
++	{
++		if(!browser_manifest::valid_extension_id(extension_id))
++			return L"The extension ID is not valid.";
++		const auto host {app_dir / L"ytdlp-interface-host.exe"};
++		if(!fs::exists(host))
++			return L"ytdlp-interface-host.exe was not found next to the application.";
++		const auto manifest {app_dir / L"com.ytdlp_interface.host.json"};
++		{
++			std::ofstream out {manifest, std::ios::binary | std::ios::trunc};
++			if(!out) return L"Could not write the native host manifest.";
++			out << browser_manifest::build(host.string(), extension_id);
++		}
++		const std::wstring name {L"com.ytdlp_interface.host"};
++		const bool chrome {set_registry_default(L"Software\\Google\\Chrome\\NativeMessagingHosts\\" + name, manifest.wstring())};
++		const bool edge {set_registry_default(L"Software\\Microsoft\\Edge\\NativeMessagingHosts\\" + name, manifest.wstring())};
++		if(!chrome && !edge) return L"Could not write the registry entries.";
++		return std::wstring {L"Browser link installed for"} + (chrome ? L" Chrome" : L"") + (edge ? L" Edge" : L"") +
++			L". Restart the browser, then load the extension.";
++	}
++}
+diff --git a/ytdlp-interface/browser/browser_manifest.hpp b/ytdlp-interface/browser/browser_manifest.hpp
+new file mode 100644
+index 0000000..4c7756c
+--- /dev/null
++++ b/ytdlp-interface/browser/browser_manifest.hpp
+@@ -0,0 +1,34 @@
++#pragma once
++
++// Native messaging host manifest: the JSON Chrome reads to find the host program.
++// Pure string building, so it can be tested anywhere. The Windows registry part is in browser_install.hpp.
++
++#include <string>
++
++#include "../json.hpp"
++
++namespace browser_manifest
++{
++	inline const char *host_name() { return "com.ytdlp_interface.host"; }
++
++	// `host_path`: full path to ytdlp-interface-host.exe. `extension_id`: 32 letters a-p.
++	inline std::string build(const std::string &host_path, const std::string &extension_id)
++	{
++		nlohmann::json j {
++			{"name", host_name()},
++			{"description", "ytdlp-interface download bridge"},
++			{"path", host_path},
++			{"type", "stdio"},
++			{"allowed_origins", nlohmann::json::array({"chrome-extension://" + extension_id + "/"})},
++		};
++		return j.dump(2);
++	}
++
++	inline bool valid_extension_id(const std::string &id)
++	{
++		if(id.size() != 32) return false;
++		for(char c : id)
++			if(c < 'a' || c > 'p') return false;
++		return true;
++	}
++}
+diff --git a/ytdlp-interface/browser/build_host.bat b/ytdlp-interface/browser/build_host.bat
+new file mode 100644
+index 0000000..d90e9e6
+--- /dev/null
++++ b/ytdlp-interface/browser/build_host.bat
+@@ -0,0 +1,4 @@
++@echo off
++rem Builds ytdlp-interface-host.exe (console subsystem: Chrome starts it without a window).
++rem Run from a Visual Studio developer prompt, from this folder.
++cl /std:c++20 /EHsc /O2 /W3 /I.. /Fe:ytdlp-interface-host.exe native_host_main.cpp
+diff --git a/ytdlp-interface/browser/extension/README.txt b/ytdlp-interface/browser/extension/README.txt
+new file mode 100644
+index 0000000..764e0ef
+--- /dev/null
++++ b/ytdlp-interface/browser/extension/README.txt
+@@ -0,0 +1,7 @@
++Load the extension (developer mode):
++1. Open chrome://extensions, turn on Developer mode.
++2. Click "Load unpacked" and choose this folder.
++   The extension ID is fixed by the "key" in manifest.json: eligjchlicjoboijplkjaggjjickpfcj
++3. Run ytdlp-interface once so it writes the native host registration
++   (see the browser integration install step).
++4. Open a YouTube video, click the extension icon, and send it.
+diff --git a/ytdlp-interface/browser/extension/manifest.json b/ytdlp-interface/browser/extension/manifest.json
+new file mode 100644
+index 0000000..b49bcec
+--- /dev/null
++++ b/ytdlp-interface/browser/extension/manifest.json
+@@ -0,0 +1,20 @@
++{
++  "manifest_version": 3,
++  "name": "ytdlp-interface link",
++  "version": "0.1.0",
++  "description": "Send the current video, with a time range, to the ytdlp-interface download app.",
++  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsYvU6QdpomQvvtUoBnAxuav4uhdpZLe+igeRmngKDprW3XVGCfKtVOzYXl123GaTSMM+RxVacSdgvezfkl6gnEy4bMtwgpUdOS8h7fF72KAoTlbAs2okmaiWyJaaboO/L8ZZxb8Gl2181UUYO1A8WtStLTRKXDuElKn7rNeWIK1Zjk8MqQ0jMjPXOlwHut0rD7brkQmwKOfBPE9bcpV6Fd02xuFpexxR/WgeqkXF1TrFmugbq0hfiAKgeeaNtaZiigkaNIjGqvzHjbyeGKhtwuy872Ueu+7iru9sBRyjoyDrzIdXR+xNk9in1xcwt+CKlb8nxKgWUagVtGgej3kSUQIDAQAB",
++  "permissions": [
++    "nativeMessaging",
++    "activeTab",
++    "scripting"
++  ],
++  "host_permissions": [
++    "https://www.youtube.com/*",
++    "https://youtu.be/*"
++  ],
++  "action": {
++    "default_popup": "popup.html",
++    "default_title": "Send to ytdlp-interface"
++  }
++}
+diff --git a/ytdlp-interface/browser/extension/popup.html b/ytdlp-interface/browser/extension/popup.html
+new file mode 100644
+index 0000000..43374f7
+--- /dev/null
++++ b/ytdlp-interface/browser/extension/popup.html
+@@ -0,0 +1,32 @@
++<!doctype html>
++<html>
++<head>
++<meta charset="utf-8">
++<title>ytdlp-interface</title>
++<style>
++  body { font: 13px "Segoe UI", sans-serif; width: 300px; margin: 10px; color: #222; }
++  label { display: block; margin-top: 8px; }
++  input[type=text] { width: 100%; box-sizing: border-box; padding: 4px; }
++  .row { display: flex; gap: 6px; margin-top: 6px; }
++  button { padding: 5px 10px; cursor: pointer; }
++  #status { margin-top: 10px; min-height: 16px; }
++  .ok { color: #1b6e2c; } .err { color: #a11; }
++  .muted { color: #666; font-size: 11px; word-break: break-all; }
++</style>
++</head>
++<body>
++  <div class="muted" id="url">Loading page...</div>
++  <label><input type="checkbox" id="whole"> Whole video (no section)</label>
++  <div id="range">
++    <label>Start (h:mm:ss or seconds)
++      <div class="row"><input type="text" id="start" placeholder="0:00"><button id="fromNow" title="Use the current video time">Now</button></div>
++    </label>
++    <label>End (blank or "end" = to the end)
++      <div class="row"><input type="text" id="end" placeholder="end"><button id="endNow" title="Use the current video time">Now</button></div>
++    </label>
++  </div>
++  <div class="row"><button id="send">Send to app</button><button id="ping">Check connection</button></div>
++  <div id="status"></div>
++  <script src="popup.js"></script>
++</body>
++</html>
+diff --git a/ytdlp-interface/browser/extension/popup.js b/ytdlp-interface/browser/extension/popup.js
+new file mode 100644
+index 0000000..d834bc0
+--- /dev/null
++++ b/ytdlp-interface/browser/extension/popup.js
+@@ -0,0 +1,91 @@
++// Popup: reads the current tab's URL and video time, then sends one request to the native host.
++const HOST = "com.ytdlp_interface.host";
++const $ = (id) => document.getElementById(id);
++let currentUrl = "";
++let videoTime = null;
++
++function setStatus(text, cls) {
++  const el = $("status");
++  el.textContent = text;
++  el.className = cls || "";
++}
++
++function isVideoUrl(url) {
++  return /^https:\/\/(www\.youtube\.com\/watch|youtu\.be\/|www\.youtube\.com\/shorts\/)/.test(url);
++}
++
++function formatTime(seconds) {
++  const s = Math.floor(seconds);
++  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
++  const pad = (n) => String(n).padStart(2, "0");
++  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
++}
++
++async function readPage() {
++  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
++  currentUrl = tab && tab.url ? tab.url : "";
++  $("url").textContent = currentUrl || "No page";
++  if (!tab || !isVideoUrl(currentUrl)) {
++    setStatus("Open a YouTube video to send it.", "err");
++    $("send").disabled = true;
++    return;
++  }
++  try {
++    const [res] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => {
++        const v = document.querySelector("video");
++        return v && isFinite(v.currentTime) ? v.currentTime : null;
++      },
++    });
++    videoTime = res && res.result !== undefined ? res.result : null;
++  } catch (e) {
++    videoTime = null;
++  }
++}
++
++function sectionsFromForm() {
++  if ($("whole").checked) return [];
++  const start = $("start").value.trim() || "0";
++  const end = $("end").value.trim() || "end";
++  return [{ start, end }];
++}
++
++function send(message) {
++  return new Promise((resolve) => {
++    chrome.runtime.sendNativeMessage(HOST, message, (response) => {
++      if (chrome.runtime.lastError) {
++        resolve({ ok: false, error: chrome.runtime.lastError.message });
++      } else {
++        resolve(response || { ok: false, error: "no response" });
++      }
++    });
++  });
++}
++
++$("fromNow").addEventListener("click", () => {
++  if (videoTime !== null) $("start").value = formatTime(videoTime);
++});
++$("endNow").addEventListener("click", () => {
++  if (videoTime !== null) $("end").value = formatTime(videoTime);
++});
++$("whole").addEventListener("change", () => {
++  $("range").style.display = $("whole").checked ? "none" : "block";
++});
++
++$("ping").addEventListener("click", async () => {
++  const r = await send({ type: "ping" });
++  setStatus(r.ok ? "App connected." : "Not connected: " + r.error, r.ok ? "ok" : "err");
++});
++
++$("send").addEventListener("click", async () => {
++  const sections = sectionsFromForm();
++  const r = await send({ type: "add", url: currentUrl, sections, source: "chrome" });
++  if (r.ok) {
++    setStatus("Sent. It will appear in the app's queue within a few seconds.", "ok");
++  } else {
++    setStatus("Failed: " + r.error, "err");
++  }
++});
++
++readPage();
+diff --git a/ytdlp-interface/browser/inbox_reader.hpp b/ytdlp-interface/browser/inbox_reader.hpp
+new file mode 100644
+index 0000000..b570054
+--- /dev/null
++++ b/ytdlp-interface/browser/inbox_reader.hpp
+@@ -0,0 +1,85 @@
++#pragma once
++
++// Inbox folder shared by the native host (writer) and the app (reader).
++// Writers create "<name>.tmp" and rename to ".json" when complete, so readers never see partial files.
++// Invalid entries are moved to a "rejected" folder instead of being retried forever.
++
++#include <cstdlib>
++#include <filesystem>
++#include <algorithm>
++#include <fstream>
++#include <random>
++#include <string>
++#include <vector>
++
++#include "native_messaging.hpp"
++
++namespace inbox_reader
++{
++	namespace fs = std::filesystem;
++
++	inline fs::path default_inbox_dir()
++	{
++		if(const char *local = std::getenv("LOCALAPPDATA"); local && *local)
++			return fs::path {local} / "ytdlp-interface" / "inbox";
++		if(const char *home = std::getenv("HOME"); home && *home)
++			return fs::path {home} / ".local" / "share" / "ytdlp-interface" / "inbox";
++		return fs::path {"inbox"};
++	}
++
++	// Writes one request atomically. Returns the final path, or empty on failure.
++	inline fs::path write_request(const fs::path &dir, const native_messaging::request &r, std::uint64_t unix_ms)
++	{
++		std::error_code ec;
++		fs::create_directories(dir, ec);
++		if(ec) return {};
++		std::random_device rd;
++		const auto name {native_messaging::inbox_filename(unix_ms, rd())};
++		const auto tmp {dir / (name + ".tmp")}, final_path {dir / name};
++		{
++			std::ofstream out {tmp, std::ios::binary | std::ios::trunc};
++			if(!out) return {};
++			out << native_messaging::to_json(r).dump();
++			if(!out) return {};
++		}
++		fs::rename(tmp, final_path, ec);
++		if(ec)
++		{
++			fs::remove(tmp, ec);
++			return {};
++		}
++		return final_path;
++	}
++
++	// Reads every complete .json entry in name order. Invalid entries move to dir/rejected.
++	inline std::vector<native_messaging::request> scan(const fs::path &dir, std::vector<fs::path> *rejected = nullptr)
++	{
++		std::vector<native_messaging::request> out;
++		std::error_code ec;
++		if(!fs::is_directory(dir, ec)) return out;
++		std::vector<fs::path> files;
++		for(const auto &entry : fs::directory_iterator {dir, ec})
++			if(entry.is_regular_file(ec) && entry.path().extension() == ".json")
++				files.push_back(entry.path());
++		std::sort(files.begin(), files.end());
++		for(const auto &path : files)
++		{
++			std::string error;
++			auto req {native_messaging::read_inbox_file(path, &error)};
++			if(req)
++			{
++				out.push_back(std::move(*req));
++				fs::remove(path, ec);
++			}
++			else
++			{
++				const auto rej_dir {dir / "rejected"};
++				fs::create_directories(rej_dir, ec);
++				const auto dest {rej_dir / path.filename()};
++				fs::rename(path, dest, ec);
++				if(rejected) rejected->push_back(dest);
++			}
++		}
++		return out;
++	}
++}
+diff --git a/ytdlp-interface/browser/native_host_main.cpp b/ytdlp-interface/browser/native_host_main.cpp
+new file mode 100644
+index 0000000..554be60
+--- /dev/null
++++ b/ytdlp-interface/browser/native_host_main.cpp
+@@ -0,0 +1,84 @@
++// ytdlp-interface-host.exe: launched by Chrome for native messaging.
++// Reads length-prefixed JSON requests on stdin, validates them, writes them to the inbox,
++// and answers on stdout. The running app picks the inbox entries up by polling.
++
++#include <chrono>
++#include <cstdio>
++#include <iostream>
++
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#endif
++
++#include "inbox_reader.hpp"
++
++namespace
++{
++	void reply(const nlohmann::json &j)
++	{
++		const auto frame {native_messaging::encode(j)};
++		std::cout.write(frame.data(), static_cast<std::streamsize>(frame.size()));
++		std::cout.flush();
++	}
++
++	std::uint64_t now_ms()
++	{
++		return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
++			std::chrono::system_clock::now().time_since_epoch()).count());
++	}
++}
++
++int main()
++{
++#ifdef _WIN32
++	_setmode(_fileno(stdin), _O_BINARY);
++	_setmode(_fileno(stdout), _O_BINARY);
++#endif
++	const auto inbox {inbox_reader::default_inbox_dir()};
++	while(true)
++	{
++		std::string header(4, '\0');
++		if(!std::cin.read(header.data(), 4)) break; // browser closed the pipe
++		const auto len {native_messaging::read_length(header)};
++		if(!len)
++		{
++			reply({{"ok", false}, {"error", "bad message length"}});
++			break; // the stream cannot be resynchronised after a bad header
++		}
++		std::string body(*len, '\0');
++		if(!std::cin.read(body.data(), static_cast<std::streamsize>(*len))) break;
++
++		const auto j {native_messaging::parse_body(body)};
++		if(!j)
++		{
++			reply({{"ok", false}, {"error", "message is not a JSON object"}});
++			continue;
++		}
++		const std::string type {j->contains("type") && (*j)["type"].is_string() ? (*j)["type"].get<std::string>() : "add"};
++		if(type == "ping")
++		{
++			reply({{"ok", true}, {"version", 1}, {"inbox", inbox.string()}});
++			continue;
++		}
++		if(type != "add")
++		{
++			reply({{"ok", false}, {"error", "unknown type"}});
++			continue;
++		}
++		std::string error;
++		auto req {native_messaging::validate(*j, &error)};
++		if(!req)
++		{
++			reply({{"ok", false}, {"error", error}});
++			continue;
++		}
++		req->source = "chrome";
++		const auto path {inbox_reader::write_request(inbox, *req, now_ms())};
++		if(path.empty())
++			reply({{"ok", false}, {"error", "could not write to the inbox"}});
++		else
++			reply({{"ok", true}, {"queued", true}});
++	}
++	return 0;
++}
+diff --git a/ytdlp-interface/browser/native_messaging.hpp b/ytdlp-interface/browser/native_messaging.hpp
+new file mode 100644
+index 0000000..9796673
+--- /dev/null
++++ b/ytdlp-interface/browser/native_messaging.hpp
+@@ -0,0 +1,149 @@
++#pragma once
++
++// Chrome native messaging: 4-byte little-endian length prefix + UTF-8 JSON body.
++// Also validates requests from the browser and builds the inbox file the app polls.
++// Pure logic: no Win32 code, so it can be tested anywhere.
++
++#include <cstdint>
++#include <cstdio>
++#include <fstream>
++#include <iterator>
++#include <filesystem>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "../json.hpp"
++#include "../frame_capture.hpp"
++
++namespace native_messaging
++{
++	constexpr std::uint32_t max_inbound_bytes {1024 * 1024}; // Chrome limit for messages sent to the host
++	constexpr size_t max_url_length {2048};
++	constexpr size_t max_sections {50};
++
++	// Encodes one message: length prefix (little-endian) followed by the JSON text.
++	inline std::string encode(const nlohmann::json &msg)
++	{
++		const auto body {msg.dump()};
++		const auto n {static_cast<std::uint32_t>(body.size())};
++		std::string out;
++		out.push_back(static_cast<char>(n & 0xff));
++		out.push_back(static_cast<char>((n >> 8) & 0xff));
++		out.push_back(static_cast<char>((n >> 16) & 0xff));
++		out.push_back(static_cast<char>((n >> 24) & 0xff));
++		out += body;
++		return out;
++	}
++
++	// Reads the length prefix. Returns nullopt if the header is incomplete or the length is over the limit.
++	inline std::optional<std::uint32_t> read_length(const std::string &header)
++	{
++		if(header.size() < 4) return std::nullopt;
++		const auto b {[&](size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(header[i])); }};
++		const std::uint32_t n {b(0) | (b(1) << 8) | (b(2) << 16) | (b(3) << 24)};
++		if(n == 0 || n > max_inbound_bytes) return std::nullopt;
++		return n;
++	}
++
++	// Parses a request body. Returns nullopt on malformed JSON or wrong types.
++	inline std::optional<nlohmann::json> parse_body(const std::string &body)
++	{
++		auto j = nlohmann::json::parse(body, nullptr, false);
++		if(j.is_discarded() || !j.is_object()) return std::nullopt;
++		return j;
++	}
++
++	inline bool valid_url(const std::string &url)
++	{
++		if(url.size() > max_url_length) return false;
++		if(!(url.starts_with("https://") || url.starts_with("http://"))) return false;
++		for(unsigned char c : url)
++			if(c <= 0x20 || c == 0x7f) return false; // no spaces or control characters
++		return true;
++	}
++
++	struct section {
++		std::string start; // time text, e.g. "0:30"
++		std::string end;   // time text; empty or "end" means the end of the media
++	};
++
++	struct request {
++		std::string url;
++		std::vector<section> sections;
++		std::string source {"browser"};
++	};
++
++	// Validates a request object (from the browser or from an inbox file).
++	// On failure, `error` says why.
++	inline std::optional<request> validate(const nlohmann::json &j, std::string *error = nullptr)
++	{
++		auto fail = [&](const std::string &msg) -> std::optional<request>
++		{
++			if(error) *error = msg;
++			return std::nullopt;
++		};
++		if(!j.contains("url") || !j["url"].is_string()) return fail("missing url");
++		request r;
++		r.url = j["url"].get<std::string>();
++		if(!valid_url(r.url)) return fail("url must be http(s) without spaces and under 2048 characters");
++		if(j.contains("source") && j["source"].is_string()) r.source = j["source"].get<std::string>().substr(0, 32);
++		if(j.contains("sections"))
++		{
++			if(!j["sections"].is_array()) return fail("sections must be a list");
++			if(j["sections"].size() > max_sections) return fail("too many sections");
++			for(const auto &e : j["sections"])
++			{
++				if(!e.is_object() || !e.contains("start") || !e["start"].is_string()) return fail("each section needs a start");
++				section s;
++				s.start = e["start"].get<std::string>();
++				if(e.contains("end") && e["end"].is_string()) s.end = e["end"].get<std::string>();
++				const double start {frame_capture::parse_seconds(s.start)};
++				if(start < 0) return fail("bad section start \"" + s.start + "\"");
++				if(!s.end.empty() && s.end != "end")
++				{
++					const double end {frame_capture::parse_seconds(s.end)};
++					if(end < 0 || end <= start) return fail("bad section end \"" + s.end + "\"");
++				}
++				r.sections.push_back(std::move(s));
++			}
++		}
++		return r;
++	}
++
++	inline nlohmann::json to_json(const request &r)
++	{
++		nlohmann::json j {{"url", r.url}, {"source", r.source}, {"sections", nlohmann::json::array()}};
++		for(const auto &s : r.sections)
++			j["sections"].push_back({{"start", s.start}, {"end", s.end}});
++		return j;
++	}
++
++	// File name for an inbox entry: sortable timestamp plus a random suffix to avoid collisions.
++	inline std::string inbox_filename(std::uint64_t unix_ms, std::uint32_t random_suffix)
++	{
++		char buf[64];
++		std::snprintf(buf, sizeof buf, "%020llu-%08x.json", static_cast<unsigned long long>(unix_ms), random_suffix);
++		return buf;
++	}
++
++	// Reads one inbox file. Returns nullopt if it is unreadable or invalid.
++	inline std::optional<request> read_inbox_file(const std::filesystem::path &path, std::string *error = nullptr)
++	{
++		std::error_code ec;
++		std::ifstream in {path, std::ios::binary};
++		if(!in)
++		{
++			if(error) *error = "cannot open";
++			return std::nullopt;
++		}
++		std::string body {std::istreambuf_iterator<char> {in}, {}};
++		auto j {parse_body(body)};
++		if(!j)
++		{
++			if(error) *error = "not valid JSON";
++			return std::nullopt;
++		}
++		return validate(*j, error);
++	}
++}
+diff --git a/ytdlp-interface/cookie_profiles.hpp b/ytdlp-interface/cookie_profiles.hpp
+new file mode 100644
+index 0000000..15d2a59
+--- /dev/null
++++ b/ytdlp-interface/cookie_profiles.hpp
+@@ -0,0 +1,57 @@
++#pragma once
++
++// Browser profile discovery and yt-dlp "browser:profile" argument building.
++// Parsing functions take file contents as strings, so they can be tested without a browser installed.
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "json.hpp"
++
++namespace cookie_profiles
++{
++	// Chromium-family browsers keep a "Local State" file whose profile.info_cache object
++	// is keyed by profile folder name ("Default", "Profile 1", ...).
++	inline std::vector<std::string> chromium_profiles(std::string_view local_state_json)
++	{
++		std::vector<std::string> out;
++		const std::string text(local_state_json);
++		const auto root = nlohmann::json::parse(text, nullptr, false);
++		if(root.is_discarded() || !root.contains("profile") || !root["profile"].contains("info_cache")) return out;
++		for(auto it = root["profile"]["info_cache"].begin(); it != root["profile"]["info_cache"].end(); ++it)
++			out.push_back(it.key());
++		return out;
++	}
++
++	// Firefox keeps profiles.ini with [ProfileN] sections holding Path=<folder name>.
++	inline std::vector<std::string> firefox_profiles(std::string_view ini)
++	{
++		std::vector<std::string> out;
++		bool in_profile {false};
++		size_t pos {0};
++		while(pos <= ini.size())
++		{
++			auto eol {ini.find('\n', pos)};
++			if(eol == std::string_view::npos) eol = ini.size();
++			std::string_view line {ini.substr(pos, eol - pos)};
++			if(!line.empty() && line.back() == '\r') line.remove_suffix(1);
++			if(line.starts_with('['))
++				in_profile = line.starts_with("[Profile");
++			else if(in_profile && line.starts_with("Path="))
++				out.emplace_back(line.substr(5));
++			pos = eol + 1;
++		}
++		return out;
++	}
++
++	// "chrome" + "Profile 1" -> chrome:"Profile 1" (quoted because of the space).
++	// An empty profile returns the browser alone.
++	inline std::wstring browser_arg(const std::wstring &browser, const std::wstring &profile)
++	{
++		if(profile.empty()) return browser;
++		if(profile.find(L' ') != std::wstring::npos)
++			return browser + L":\"" + profile + L"\"";
++		return browser + L":" + profile;
++	}
++}
+diff --git a/ytdlp-interface/disk_check.hpp b/ytdlp-interface/disk_check.hpp
+new file mode 100644
+index 0000000..d44e901
+--- /dev/null
++++ b/ytdlp-interface/disk_check.hpp
+@@ -0,0 +1,34 @@
++#pragma once
++
++// Free-space check before starting a job. Fails open: if the space cannot be
++// determined, the job is allowed to start.
++
++#include <cstdint>
++#include <filesystem>
++#include <windows.h>
++
++namespace disk_check
++{
++	namespace fs = std::filesystem;
++
++	inline bool free_bytes(const fs::path &folder, std::uint64_t &out)
++	{
++		ULARGE_INTEGER avail {};
++		if(!GetDiskFreeSpaceExW(folder.wstring().c_str(), &avail, nullptr, nullptr)) return false;
++		out = avail.QuadPart;
++		return true;
++	}
++
++	// Needs the estimate plus 10% plus a 256 MiB reserve.
++	inline std::uint64_t required_bytes(std::uint64_t estimate)
++	{
++		return estimate ? estimate + estimate / 10 + (256ull << 20) : 0;
++	}
++
++	inline bool has_room(const fs::path &folder, std::uint64_t estimate, std::uint64_t &free_out)
++	{
++		if(estimate == 0) return true;
++		if(!free_bytes(folder, free_out)) return true;
++		return free_out >= required_bytes(estimate);
++	}
++}
+diff --git a/ytdlp-interface/format_cap.hpp b/ytdlp-interface/format_cap.hpp
+new file mode 100644
+index 0000000..9abcb0b
+--- /dev/null
++++ b/ytdlp-interface/format_cap.hpp
+@@ -0,0 +1,140 @@
++#pragma once
++
++// Bitrate-based format helpers.
++//
++// tbr is yt-dlp's total bitrate in kbps. A video format's tbr may include audio
++// (muxed formats), so audio is added conservatively for video-only formats only.
++
++#include <algorithm>
++#include <cstdint>
++#include <iterator>
++#include <map>
++#include <string>
++
++#include "json.hpp"
++
++namespace format_cap
++{
++	using nlohmann::json;
++
++	inline bool is_number(const json &j, const char *key)
++	{
++		return j.contains(key) && j[key].is_number();
++	}
++
++	inline bool has_codec(const json &f, const char *key)
++	{
++		return f.contains(key) && f[key].is_string() && f[key].get_ref<const std::string &>() != "none";
++	}
++
++	// Returns the height to fall back to, or 0 when no change is needed.
++	// Rule: take the default (highest) height. If its estimated total bitrate
++	// exceeds max_tbr_kbps, return the next lower available height.
++	inline int fallback_height(const json &formats, double max_tbr_kbps)
++	{
++		if(max_tbr_kbps <= 0 || !formats.is_array()) return 0;
++
++		std::map<int, double> video_tbr; // height -> highest tbr seen at that height
++		double audio_tbr {0};
++		for(const auto &f : formats)
++		{
++			if(!f.is_object() || !is_number(f, "tbr")) continue;
++			const double tbr {f["tbr"].get<double>()};
++			const bool has_v {has_codec(f, "vcodec")}, has_a {has_codec(f, "acodec")};
++			if(has_v && is_number(f, "height"))
++			{
++				const int h {f["height"].get<int>()};
++				if(h > 0) video_tbr[h] = std::max(video_tbr[h], tbr);
++			}
++			else if(!has_v && has_a)
++				audio_tbr = std::max(audio_tbr, tbr);
++		}
++		if(video_tbr.size() < 2) return 0;
++
++		const auto top {std::prev(video_tbr.end())};
++		const double total {top->second + audio_tbr};
++		if(total <= max_tbr_kbps) return 0;
++
++		// The next lower available resolution.
++		return std::prev(top)->first;
++	}
++
++	// Format selector for the fallback height. Keeps the default audio choice.
++	inline std::string selector_for_height(int height)
++	{
++		const auto h {std::to_string(height)};
++		return "bv*[height<=" + h + "]+ba/b[height<=" + h + "]";
++	}
++
++	// Live estimate for a section length, from a known total bitrate in kbps.
++	inline std::uint64_t estimate_bytes_for_seconds(double tbr_kbps, double seconds)
++	{
++		if(tbr_kbps <= 0 || seconds <= 0) return 0;
++		return static_cast<std::uint64_t>(tbr_kbps * 125.0 * seconds); // kbps -> bytes/s = kbps*1000/8
++	}
++
++	// Size estimate in bytes. Uses exact or approximate size if yt-dlp provides it,
++	// otherwise tbr * duration. Returns 0 when nothing is known.
++	inline std::uint64_t estimate_bytes(const json &format, double duration_seconds)
++	{
++		if(format.is_object())
++		{
++			if(is_number(format, "filesize")) return format["filesize"].get<std::uint64_t>();
++			if(is_number(format, "filesize_approx")) return format["filesize_approx"].get<std::uint64_t>();
++		}
++		if(duration_seconds > 0 && format.is_object() && is_number(format, "tbr"))
++			return estimate_bytes_for_seconds(format["tbr"].get<double>(), duration_seconds);
++		return 0;
++	}
++
++	// Estimated download size for the default selection: best video (highest height,
++	// then highest tbr) plus best separate audio. Returns 0 when nothing is known.
++	inline std::uint64_t estimate_download_bytes(const json &formats, double duration_seconds)
++	{
++		if(!formats.is_array()) return 0;
++		const json *best_v {nullptr}, *best_a {nullptr};
++		for(const auto &f : formats)
++		{
++			if(!f.is_object()) continue;
++			const bool has_v {has_codec(f, "vcodec")}, has_a {has_codec(f, "acodec")};
++			if(has_v && is_number(f, "height"))
++			{
++				if(!best_v)
++					best_v = &f;
++				else
++				{
++					const auto hf {f["height"].get<int>()}, hb {(*best_v)["height"].get<int>()};
++					const double tf {is_number(f, "tbr") ? f["tbr"].get<double>() : 0.0};
++					const double tb {is_number(*best_v, "tbr") ? (*best_v)["tbr"].get<double>() : 0.0};
++					if(hf > hb || (hf == hb && tf > tb)) best_v = &f;
++				}
++			}
++			else if(!has_v && has_a && is_number(f, "tbr"))
++			{
++				if(!best_a || f["tbr"].get<double>() > (*best_a)["tbr"].get<double>())
++					best_a = &f;
++			}
++		}
++		std::uint64_t total {0};
++		if(best_v) total += estimate_bytes(*best_v, duration_seconds);
++		if(best_a) total += estimate_bytes(*best_a, duration_seconds);
++		return total;
++	}
++
++	// Total bitrate (kbps) of the default selection: best video tbr plus best audio tbr.
++	// Used for live section estimates. Returns 0 when unknown.
++	inline double total_tbr(const json &formats)
++	{
++		if(!formats.is_array()) return 0;
++		double best_v {0}, best_a {0};
++		for(const auto &f : formats)
++		{
++			if(!f.is_object() || !is_number(f, "tbr")) continue;
++			const double tbr {f["tbr"].get<double>()};
++			const bool has_v {has_codec(f, "vcodec")}, has_a {has_codec(f, "acodec")};
++			if(has_v) best_v = std::max(best_v, tbr);
++			else if(has_a) best_a = std::max(best_a, tbr);
++		}
++		return best_v + best_a;
++	}
++}
+diff --git a/ytdlp-interface/forms/form_playlist_rules.cpp b/ytdlp-interface/forms/form_playlist_rules.cpp
+new file mode 100644
+index 0000000..cf97c50
+--- /dev/null
++++ b/ytdlp-interface/forms/form_playlist_rules.cpp
+@@ -0,0 +1,73 @@
++#include "../gui.hpp"
++#include "../queue_rules.hpp"
++
++bool GUI::fm_playlist_rules(std::string &rules)
++{
++	using widgets::theme;
++	using namespace nana;
++
++	themed_form fm {nullptr, *this, {}, appear::decorate<appear::minimize>{}};
++	fm.caption("ytdlp-interface - playlist section rules");
++	fm.snap(conf.cbsnap);
++	fm.center(680, 340);
++	fm.div(R"(vert margin=[15,20,20,20]
++		<weight=120 l_help>
++		<weight=12>
++		<weight=30 <l_rules weight=60> <weight=10> <tbrules>>
++		<weight=10>
++		<weight=22 l_err>
++		<weight=10>
++		<weight=35 <> <btnok weight=110> <weight=10> <btncancel weight=110> <>>
++	)");
++
++	::widgets::Label l_help {fm, ""}, l_rules {fm, "Rules:"}, l_err {fm, ""};
++	::widgets::Textbox tbrules {fm};
++	::widgets::Button btnok {fm, "Split"}, btncancel {fm, "Cancel"};
++	fm["l_help"] << l_help;
++	fm["l_rules"] << l_rules;
++	fm["tbrules"] << tbrules;
++	fm["l_err"] << l_err;
++	fm["btnok"] << btnok;
++	fm["btncancel"] << btncancel;
++
++	l_help.typeface(paint::font_info {"Tahoma", 10});
++	l_help.text_align(align::left, align_v::top);
++	l_help.format(true);
++	l_help.caption("Give each playlist entry its own sections. Rules are separated by ';'. "
++		"Each rule is <bold>items: start-end</>.\n\n"
++		"Items: <bold>3</>, <bold>1-5</> or <bold>1-3,7</>. Times: <bold>[hour:][minute:]second</>, "
++		"and <bold>end</> means the end of the media.\n\n"
++		"Example: <bold>1-3: 0:30-1:00; 7: 0-30, 45-end</>\n\n"
++		"Entries that no rule covers are skipped.");
++	tbrules.caption(rules);
++
++	bool accepted {false};
++	btnok.events().click([&]
++	{
++		std::string err;
++		const auto text {to_utf8(tbrules.text())};
++		if(!queue_rules::parse_rules(text, &err))
++		{
++			l_err.caption(err);
++			return;
++		}
++		rules = text;
++		accepted = true;
++		fm.close();
++	});
++	btncancel.events().click([&] { fm.close(); });
++
++	fm.theme_callback([&](bool dark)
++	{
++		apply_theme(dark);
++		fm.bgcolor(theme::fmbg);
++		return false;
++	});
++	if(conf.cbtheme == 2)
++		fm.system_theme(true);
++	else fm.dark_theme(conf.cbtheme == 0);
++
++	fm.collocate();
++	fm.modality();
++	return accepted;
++}
+diff --git a/ytdlp-interface/forms/form_sections.cpp b/ytdlp-interface/forms/form_sections.cpp
+index d167a17..429dd4f 100644
+--- a/ytdlp-interface/forms/form_sections.cpp
++++ b/ytdlp-interface/forms/form_sections.cpp
+@@ -1,5 +1,15 @@
+ #include "../gui.hpp"
+ #include <regex>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <memory>
++#include <sstream>
++#include <string_view>
++#include "../storyboard.hpp"
++#include "../storyboard_image.hpp"
++#include "../frame_capture.hpp"
++#include "../format_cap.hpp"
+ 
+ 
+ void GUI::fm_sections()
+@@ -12,13 +22,19 @@ void GUI::fm_sections()
+ 	themed_form fm {nullptr, *this, {}, appear::decorate<appear::minimize>{}};
+ 	fm.caption(title + " - media sections");
+ 	fm.snap(conf.cbsnap);
+-	fm.center(788, 678);
++	fm.center(788, 900);
+ 	fm.div(R"(vert margin=[15,20,20,20] 
+ 		<weight=115 <l_help>> <weight=20> 
+ 		<weight=25
+ 			<l_start weight=142> <weight=10> <tbfirst weight=80> <weight=10> <l_end weight=16> <weight=10> <tbsecond weight=80>
+ 			<weight=20> <btnadd weight=100> <weight=20> <btnremove weight=150> <weight=20> <btnclear weight=90>
+ 		>
++		<weight=30 <btnstory weight=150> <weight=10> <btnframe weight=150> <weight=10> <l_fr weight=70> <tbres weight=60>>
++		<weight=10>
++		<weight=220 <pic_sb>>
++		<weight=10>
++		<weight=25 <cbmerge weight=330> <weight=10> <l_est>>
++		<weight=10>
+ 		<weight=20> <lbs> <weight=20> 
+ 		<weight=35 <> <btnclose weight=100> <>>
+ 	)");
+@@ -68,6 +84,13 @@ void GUI::fm_sections()
+ 		btnclose {fm, "Close"};
+ 	::widgets::Listbox lbs {fm, nullptr, true};
+ 	tbox tbfirst {fm}, tbsecond {fm};
++	::widgets::Button btnstory {fm, "Show storyboard frame", true}, btnframe {fm, "Save frame to file", true};
++	::widgets::Label l_fr {fm, "Height:"}, l_est {fm, ""};
++	tbox tbres {fm};
++	::widgets::cbox cbmerge {fm, "Merge sections into one file after download"};
++	nana::picture pic_sb {fm};
++	pic_sb.stretchable(true);
++	pic_sb.align(align::center, align_v::center);
+ 
+ 	fm["l_help"] << l_help;
+ 	fm["l_start"] << l_start;
+@@ -79,6 +102,13 @@ void GUI::fm_sections()
+ 	fm["btnadd"] << btnadd;
+ 	fm["btnremove"] << btnremove;
+ 	fm["btnclear"] << btnclear;
++	fm["btnstory"] << btnstory;
++	fm["btnframe"] << btnframe;
++	fm["l_fr"] << l_fr;
++	fm["tbres"] << tbres;
++	fm["cbmerge"] << cbmerge;
++	fm["l_est"] << l_est;
++	fm["pic_sb"] << pic_sb;
+ 
+ 	lbs.sortable(false);
+ 	lbs.show_header(false);
+@@ -205,6 +235,113 @@ void GUI::fm_sections()
+ 		tbfirst.focus();
+ 	});
+ 
++
++	// ---- live size estimate for the time fields
++	auto update_est = [&]
++	{
++		const auto start {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
++		const auto endtxt {to_utf8(tbsecond.text())};
++		const double duration {bottom.vidinfo_contains("duration") && bottom.vidinfo["duration"].is_number() ? bottom.vidinfo["duration"].get<double>() : 0.0};
++		double end {endtxt.empty() || endtxt == "0" ? duration : frame_capture::parse_seconds(endtxt)};
++		if(start < 0 || end < 0 || end <= start || duration <= 0)
++		{
++			l_est.caption("");
++			return;
++		}
++		const double tbr {bottom.vidinfo_contains("formats") ? format_cap::total_tbr(bottom.vidinfo["formats"]) : 0.0};
++		const auto bytes {format_cap::estimate_bytes_for_seconds(tbr, end - start)};
++		l_est.caption(bytes ? "about " + util::int_to_filesize(bytes) + " for " + std::to_string(static_cast<long long>(end - start)) + " s" : "");
++	};
++	tbfirst.events().text_changed([&] { update_est(); });
++	tbsecond.events().text_changed([&] { update_est(); });
++	update_est();
++
++	cbmerge.check(conf.merge_sections);
++	cbmerge.events().checked([&] { conf.merge_sections = cbmerge.checked(); });
++
++	// ---- storyboard preview: decode the sprite sheet, crop the tile for the time, show it stretched to the box
++	auto sheet_cache {std::make_shared<std::map<std::string, storyboard_image::rgb_image>>()};
++	btnstory.events().click([&]
++	{
++		const auto sheet {bottom.vidinfo_contains("formats") ? storyboard::pick_from_formats(bottom.vidinfo["formats"]) : std::nullopt};
++		if(!sheet)
++		{
++			(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "no storyboard is available for this video")();
++			return;
++		}
++		const auto seconds {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
++		const auto loc {seconds < 0 ? std::nullopt : storyboard::locate(*sheet, seconds)};
++		if(!loc)
++		{
++			(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "the start time is outside the storyboard")();
++			return;
++		}
++		const auto &url {sheet->fragments[loc->fragment_index].url};
++		auto &img {(*sheet_cache)[url]};
++		if(img.pixels.empty())
++		{
++			std::string err;
++			const auto bytes {util::get_inet_res(url, &err)};
++			std::vector<std::uint8_t> data {bytes.begin(), bytes.end()};
++			if(!storyboard_image::decode_jpeg(data, img))
++			{
++				sheet_cache->erase(url);
++				(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "could not load the storyboard image")();
++				return;
++			}
++		}
++		storyboard_image::rgb_image tile;
++		std::vector<std::uint8_t> jpeg;
++		if(!storyboard_image::crop(img, loc->x, loc->y, loc->width, loc->height, tile) || !storyboard_image::encode_jpeg(tile, 92, jpeg))
++			return;
++		nana::paint::image pimg;
++		pimg.open(jpeg.data(), jpeg.size());
++		if(!pimg.empty())
++			pic_sb.load(pimg);
++	});
++
++	// ---- save one exact frame: resolve the stream URL for the chosen height, then seek with ffmpeg
++	btnframe.events().click([&]
++	{
++		const auto seconds {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
++		if(seconds < 0)
++		{
++			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "enter a valid start time first")();
++			return;
++		}
++		const auto height_txt {to_utf8(tbres.text())};
++		const unsigned height {height_txt.empty() ? 0u : static_cast<unsigned>(std::stoul(height_txt))};
++		const auto page {to_utf8(bottom.url)};
++		const auto ytdlp {L'"' + conf.ytdlp_path.wstring() + L"\" "};
++		const auto resolved {util::run_piped_process(ytdlp + to_wstring(frame_capture::resolve_stream_args(page, height)))};
++		std::string stream;
++		std::istringstream lines {resolved};
++		for(std::string line; std::getline(lines, line);)
++		{
++			while(!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
++			if(line.starts_with("http")) { stream = line; break; }
++		}
++		if(stream.empty())
++		{
++			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "could not get a stream URL for this video:\n\n" << resolved)();
++			return;
++		}
++		std::string name {bottom.media_title.empty() ? std::string {"frame"} : bottom.media_title};
++		for(auto &c : name)
++			if(std::string_view {"\\/:*?\"<>|"}.find(c) != std::string_view::npos) c = '_';
++		auto stamp {frame_capture::timestamp(seconds)};
++		for(auto &c : stamp)
++			if(c == ':') c = '-';
++		const auto out {bottom.outpath / (to_wstring(name + " frame " + stamp) + L".jpg")};
++		const auto ffmpeg {conf.ffmpeg_path.empty() ? fs::path {"ffmpeg.exe"} : conf.ffmpeg_path / "ffmpeg.exe"};
++		const auto ffout {util::run_piped_process(L'"' + ffmpeg.wstring() + L"\" " + to_wstring(frame_capture::grab_frame_args(stream, seconds, to_utf8(out.wstring()))))};
++		std::error_code ec;
++		if(fs::exists(out, ec))
++			(::widgets::msgbox {fm, "frame saved"} << "saved to:\n" << out.wstring())();
++		else
++			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "ffmpeg did not create the frame:\n\n" << ffout)();
++	});
++
+ 	fm.events().unload([&]
+ 	{
+ 		bottom.sections.clear();
+diff --git a/ytdlp-interface/frame_capture.hpp b/ytdlp-interface/frame_capture.hpp
+new file mode 100644
+index 0000000..cee56dc
+--- /dev/null
++++ b/ytdlp-interface/frame_capture.hpp
+@@ -0,0 +1,87 @@
++#pragma once
++
++// Command builders for exact-frame capture and section merging.
++// Frame capture reads only the bytes ffmpeg needs (HTTP range seeks on the direct stream URL),
++// instead of downloading the whole video first.
++
++#include <cstdio>
++#include <string>
++
++namespace frame_capture
++{
++	// 123.456 s -> "00:02:03.456"
++	inline std::string timestamp(double seconds)
++	{
++		if(seconds < 0) seconds = 0;
++		const auto total_ms {static_cast<unsigned long long>(seconds * 1000.0 + 0.5)};
++		const auto ms {total_ms % 1000}, total_s {total_ms / 1000};
++		const auto s {total_s % 60}, m {(total_s / 60) % 60}, h {total_s / 3600};
++		char buf[32];
++		std::snprintf(buf, sizeof buf, "%02llu:%02llu:%02llu.%03llu", h, m, s, ms);
++		return buf;
++	}
++
++	// Parses "[hour:][minute:]second" (the same format as the sections dialog). Returns -1 on bad input.
++	inline double parse_seconds(const std::string &text)
++	{
++		if(text.empty()) return 0;
++		double total {0};
++		size_t start {0};
++		int parts {0};
++		while(true)
++		{
++			const auto colon {text.find(':', start)};
++			const auto piece {text.substr(start, colon == std::string::npos ? std::string::npos : colon - start)};
++			if(piece.empty()) return -1;
++			for(char c : piece)
++				if(c < '0' || c > '9') return -1;
++			total = total * 60 + std::stod(piece);
++			++parts;
++			if(colon == std::string::npos) break;
++			start = colon + 1;
++		}
++		return parts > 3 ? -1 : total;
++	}
++
++	// Step 1: resolve the direct stream URL for the requested height (0 = best).
++	//   yt-dlp -g -f "bv*[height<=H]" <page url>
++	inline std::string resolve_stream_args(const std::string &page_url, unsigned height)
++	{
++		std::string fmt {"bv*"};
++		if(height) fmt += "[height<=" + std::to_string(height) + "]";
++		return "-g -f \"" + fmt + "\" \"" + page_url + "\"";
++	}
++
++	// Step 2: grab one frame from the direct URL. -ss before -i seeks by HTTP range request.
++	//   ffmpeg -ss T -i URL -frames:v 1 -q:v 2 out.jpg
++	inline std::string grab_frame_args(const std::string &stream_url, double seconds, const std::string &out_path)
++	{
++		return "-hide_banner -loglevel error -ss " + timestamp(seconds) + " -i \"" + stream_url +
++			"\" -frames:v 1 -q:v 2 -y \"" + out_path + "\"";
++	}
++
++	// Merge pieces listed in a concat file. Stream copy is fast but cuts on keyframes.
++	inline std::string merge_copy_args(const std::string &list_path, const std::string &out_path)
++	{
++		return "-hide_banner -loglevel error -f concat -safe 0 -i \"" + list_path + "\" -c copy -y \"" + out_path + "\"";
++	}
++
++	// Merge with re-encoding: exact cut points, slower.
++	inline std::string merge_reencode_args(const std::string &list_path, const std::string &out_path)
++	{
++		return "-hide_banner -loglevel error -f concat -safe 0 -i \"" + list_path +
++			"\" -c:v libx264 -crf 18 -preset veryfast -c:a aac -b:a 192k -y \"" + out_path + "\"";
++	}
++
++	// One line of a concat list file.
++	inline std::string concat_line(const std::string &file_path)
++	{
++		std::string escaped;
++		for(char c : file_path)
++		{
++			if(c == '\'') escaped += "'\\''";
++			else escaped += c;
++		}
++		return "file '" + escaped + "'";
++	}
++}
+diff --git a/ytdlp-interface/gui.cpp b/ytdlp-interface/gui.cpp
+index 802a1e7..119e6ee 100644
+--- a/ytdlp-interface/gui.cpp
++++ b/ytdlp-interface/gui.cpp
+@@ -1,5 +1,12 @@
+ ﻿#include "gui.hpp"
+ #include "queue_access.hpp"
++#include "format_cap.hpp"
++#include "retry_policy.hpp"
++#include "disk_check.hpp"
++#include "site_profiles.hpp"
++#include "merge_job.hpp"
++#include "browser/inbox_reader.hpp"
++#include "cookie_profiles.hpp"
+ #include "icons.hpp"
+ 
+ #include <regex>
+@@ -19,6 +26,9 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
+ {
+ 	using namespace nana;
+ 	main_thread_id = std::this_thread::get_id();
++	inbox_timer.interval(std::chrono::milliseconds {2000});
++	inbox_timer.elapse([this] { poll_inbox(); });
++	inbox_timer.start();
+ 
+ 	make_message_handlers();
+ 	pwr_can_shutdown = util::pwr_enable_shutdown_privilege();
+@@ -319,6 +329,25 @@ bool GUI::process_queue_item(std::wstring url)
+ 			}
+ 		}
+ 
++		// Per-job preset: an explicit job preset wins, then a site profile, then the current settings.
++		// The settings are restored (conf_guard) before the worker thread starts, so the worker never sees the swap.
++		struct conf_scope
++		{
++			std::optional<settings_t> saved;
++			void restore() { if(saved) { GUI::conf = std::move(*saved); saved.reset(); } }
++			~conf_scope() { restore(); }
++		} conf_guard;
++		{
++			std::string profile {bottom.preset_name};
++			if(profile.empty()) profile = site_profiles::match(nana::to_utf8(url), conf.site_profiles);
++			if(!profile.empty() && conf_presets.contains(profile))
++			{
++				conf_guard.saved = conf;
++				conf.from_preset(conf_presets[profile]);
++				tbpipe.append(url, "[GUI] using preset \"" + profile + "\"\n");
++			}
++		}
++
+ 		std::wstring cmd {L'\"' + conf.ytdlp_path.wstring() + L'\"'};
+ 
+ 		if(conf.cb_aria)
+@@ -341,7 +370,7 @@ bool GUI::process_queue_item(std::wstring url)
+ 		}
+ 
+ 		if(conf.com_cookies)
+-			cmd += L" --cookies-from-browser " + com_cookies_options[conf.com_cookies] + nana::to_wstring(conf.cookie_options);
++			cmd += L" --cookies-from-browser " + cookie_profiles::browser_arg(com_cookies_options[conf.com_cookies], nana::to_wstring(conf.cookie_profile)) + nana::to_wstring(conf.cookie_options);
+ 		else if(conf.cb_cookies && !conf.cookies_path.empty())
+ 			cmd += L" --cookies \"" + conf.cookies_path.wstring() + L"\"";
+ 
+@@ -420,6 +449,13 @@ bool GUI::process_queue_item(std::wstring url)
+ 					}
+ 				}
+ 
++				// Max bitrate fallback: if the default height exceeds conf.max_tbr, use the next lower height.
++				if(conf.max_tbr > 0 && cmd.find(L" -f ") == std::wstring::npos && bottom.vidinfo_contains("formats"))
++				{
++					if(const int h {format_cap::fallback_height(bottom.vidinfo["formats"], conf.max_tbr)}; h > 0)
++						cmd += L" -f \"" + nana::to_wstring(format_cap::selector_for_height(h)) + L"\"";
++				}
++
+ 				if(conf.pref_video == 3 && bottom.vidinfo_contains("vcodec") && bottom.vidinfo["vcodec"] != "none")
+ 					cmd += L" --remux-video mkv";
+ 
+@@ -484,6 +520,8 @@ bool GUI::process_queue_item(std::wstring url)
+ 			cmd += L"--embed-thumbnail ";
+ 		if(bottom.cbtime && argset.find("--no-mtime") == -1)
+ 			cmd += L"--no-mtime ";
++		if(!conf.archive_path.empty() && argset.find("--download-archive") == -1)
++			cmd += L"--download-archive \"" + conf.archive_path.wstring() + L"\" ";
+ 		if(bottom.cbkeyframes && argset.find("--force-keyframes-at-cuts") == -1)
+ 			cmd += L"--force-keyframes-at-cuts ";
+ 		if(!conf.ffmpeg_path.empty() && conf.ffmpeg_path != conf.ytdlp_path.parent_path())
+@@ -681,6 +719,7 @@ bool GUI::process_queue_item(std::wstring url)
+ 		if(bottom.dl_thread.joinable())
+ 			bottom.dl_thread.detach();
+ 
++		conf_guard.restore();
+ 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
+ 		{
+ 			queue_access::worker access;
+@@ -890,17 +929,82 @@ bool GUI::process_queue_item(std::wstring url)
+ 				i_taskbar->SetProgressState(hwnd, TBPF_NORMAL);
+ 			lbq.set_line_text(url, {"", "", "started", "", "", "", "", ""});
+ 
+-			auto cb_append = [url, this](std::string text, bool keyword)
++			// Free-space check: refuse to start if the estimated size will not fit.
++			if(bottom.vidinfo_contains("formats"))
++			{
++				const double dur {bottom.vidinfo_contains("duration") && bottom.vidinfo["duration"].is_number() ? bottom.vidinfo["duration"].get<double>() : 0.0};
++				const auto est {format_cap::estimate_download_bytes(bottom.vidinfo["formats"], dur)};
++				std::uint64_t free_now {0};
++				if(!disk_check::has_room(bottom.outpath, est, free_now))
++				{
++					tbpipe.append(url, "\n[GUI] not enough free space in " + nana::to_utf8(bottom.outpath.wstring()) + ": about " +
++						std::to_string(disk_check::required_bytes(est) >> 20) + " MiB needed, " + std::to_string(free_now >> 20) + " MiB free. Free up space and start again.\n");
++					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
++					if(qurl == url)
++						btndl.caption("Start download");
++					bottom.started = false;
++					working = false;
++					if(bottom.dl_thread.joinable())
++						bottom.dl_thread.detach();
++					return;
++				}
++			}
++
++			// Per-job log: appended to logs/<key>.log next to the settings file.
++			std::string tail;
++			std::mutex tail_mx;
++			std::ofstream joblog;
++			{
++				std::error_code log_ec;
++				const auto logdir {confpath.parent_path() / "logs"};
++				fs::create_directories(logdir, log_ec);
++				joblog.open(logdir / (queue_storage::key(nana::to_utf8(url)) + ".log"), std::ios::app | std::ios::binary);
++				if(joblog.is_open())
++					joblog << "\n=== " << nana::to_utf8(display_cmd) << "\n";
++			}
++
++			auto cb_append = [url, this, &tail, &tail_mx, &joblog](std::string text, bool keyword)
+ 			{
+ 				if(keyword)
+ 					outbox.set_keyword(text);
+ 				else outbox.append(url, text);
++				{
++					std::lock_guard<std::mutex> lk {tail_mx};
++					tail += text;
++					if(tail.size() > 4096)
++						tail.erase(0, tail.size() - 4096);
++				}
++				if(joblog.is_open())
++					joblog << text;
+ 			};
+ 			bottom.printed_path.clear();
+ 			bottom.merger_path.clear();
+ 			bottom.download_path.clear();
+ 			auto outpath {bottom.outpath};
+-			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
++			// Retry transient failures with backoff. The archive file stops completed items from being downloaded again.
++			std::string res;
++			for(unsigned attempt {1};; ++attempt)
++			{
++				{
++					std::lock_guard<std::mutex> lk {tail_mx};
++					tail.clear();
++				}
++				res = util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string());
++				std::string last;
++				{
++					std::lock_guard<std::mutex> lk {tail_mx};
++					last = tail;
++				}
++				if(!retry_policy::should_retry(attempt, conf.max_retries, last, working.load()))
++					break;
++				const auto wait {retry_policy::backoff_seconds(attempt)};
++				tbpipe.append(url, "\n[GUI] transient error, retry " + std::to_string(attempt) + " of " + std::to_string(conf.max_retries) +
++					" in " + std::to_string(wait) + " s\n");
++				for(unsigned ms {0}; ms < wait * 1000 && working.load(); ms += 200)
++					std::this_thread::sleep_for(std::chrono::milliseconds {200});
++				if(!working.load())
++					break;
++			}
+ 			bottom.received_procmsg = false;
+ 			std::set<fs::path> outputs;
+ 			bool paths_valid = true;
+@@ -932,6 +1036,35 @@ bool GUI::process_queue_item(std::wstring url)
+ 				outputs.size() == static_cast<size_t>(expected_files);
+ 			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
+ 				queue_write_failed = true;
++
++			// Merge section files into one file. Stream copy first; re-encode if the copy fails.
++			if(verified && conf.merge_sections && outputs.size() > 1)
++			{
++				std::vector<fs::path> pieces {outputs.begin(), outputs.end()};
++				pieces = merge_job::order_pieces(pieces);
++				const auto &first {pieces.front()};
++				const auto out {first.parent_path() / (merge_job::base_name(first.stem().string()) + " merged" + first.extension().string())};
++				const auto listfile {fs::temp_directory_path() / ("ytd_merge_" + queue_storage::key(nana::to_utf8(url)) + ".txt")};
++				{
++					std::ofstream lf {listfile, std::ios::binary | std::ios::trunc};
++					lf << merge_job::concat_list(pieces);
++				}
++				const auto ff {conf.ffmpeg_path.empty() ? fs::path {"ffmpeg.exe"} : conf.ffmpeg_path / "ffmpeg.exe"};
++				const auto list_u8 {nana::to_utf8(listfile.wstring())}, out_u8 {nana::to_utf8(out.wstring())};
++				std::error_code merge_ec;
++				tbpipe.append(url, "\n[GUI] merging " + std::to_string(pieces.size()) + " sections\n");
++				util::run_piped_process(L'"' + ff.wstring() + L"\" " + nana::to_wstring(
++					conf.merge_mode == 0 ? frame_capture::merge_copy_args(list_u8, out_u8) : frame_capture::merge_reencode_args(list_u8, out_u8)));
++				if(conf.merge_mode == 0 && !fs::exists(out, merge_ec))
++				{
++					tbpipe.append(url, "[GUI] stream copy failed, re-encoding\n");
++					util::run_piped_process(L'"' + ff.wstring() + L"\" " + nana::to_wstring(frame_capture::merge_reencode_args(list_u8, out_u8)));
++				}
++				if(fs::exists(out, merge_ec))
++					tbpipe.append(url, "[GUI] merged file: " + out_u8 + "\n");
++				else tbpipe.append(url, "[GUI] merge failed; the section files were kept\n");
++				fs::remove(listfile, merge_ec);
++			}
+ 			if(working && res != "failed" && !verified)
+ 				tbpipe.append(url, "\n[GUI] Output files could not be confirmed. Keeping this item in the queue.\n");
+ 
+@@ -1206,7 +1339,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat,
+ 					fmt_sort = strpref + L"\" ";
+ 
+ 				if(conf.com_cookies)
+-					cookies = L" --cookies-from-browser " + com_cookies_options[conf.com_cookies] + nana::to_wstring(conf.cookie_options) + L" ";
++					cookies = L" --cookies-from-browser " + cookie_profiles::browser_arg(com_cookies_options[conf.com_cookies], nana::to_wstring(conf.cookie_profile)) + nana::to_wstring(conf.cookie_options) + L" ";
+ 				else if(conf.cb_cookies && !conf.cookies_path.empty())
+ 					cookies = L" --cookies \"" + conf.cookies_path.wstring() + L"\" ";
+ 
+@@ -2605,4 +2738,21 @@ HRESULT STDMETHODCALLTYPE GUI::Drop(IDataObject *pDataObj, DWORD, POINTL, DWORD*
+ 	l_url.events().mouse_up.emit({}, l_url);
+ 	util::set_clipboard_text(hwnd, drop_cliptext_temp);
+ 	return S_OK;
+-}
+\ No newline at end of file
++}
++
++// Browser requests land in the inbox folder (written by ytdlp-interface-host.exe). Add each one to the queue.
++void GUI::poll_inbox()
++{
++	for(const auto &req : inbox_reader::scan(inbox_reader::default_inbox_dir()))
++	{
++		const auto url {nana::to_wstring(req.url)};
++		add_url(url);
++		if(!req.sections.empty() && bottoms.contains(url))
++		{
++			auto &b {bottoms.at(url)};
++			b.sections.clear();
++			for(const auto &sec : req.sections)
++				b.sections.emplace_back(nana::to_wstring(sec.start), nana::to_wstring(sec.end == "end" ? std::string {} : sec.end));
++		}
++	}
++}
+diff --git a/ytdlp-interface/gui.hpp b/ytdlp-interface/gui.hpp
+index bd02596..a09645a 100644
+--- a/ytdlp-interface/gui.hpp
++++ b/ytdlp-interface/gui.hpp
+@@ -1,4 +1,4 @@
+-#pragma once
++﻿#pragma once
+ 
+ #include <thread>
+ #include <sstream>
+@@ -105,7 +105,7 @@ private:
+ 		std::vector<bool> playlist_selection;
+ 		std::vector<std::pair<std::wstring, std::wstring>> sections;
+ 		std::wstring url, strfmt, fmt1, fmt2, playsel_string, cmdinfo, playlist_vid_cmdinfo;
+-		std::string media_title, argset, rate, progtext, sub_langs, sub_format;
++		std::string media_title, argset, rate, progtext, sub_langs, sub_format, preset_name;
+ 		std::thread dl_thread, info_thread;
+ 		DWORD dl_thread_id {0}, info_thread_id {0};
+ 		unsigned idx_error {0}, ratelim_unit {0}, com_chap {0}, prog_amount {1000}, progval {0}, progval_shadow {0};
+@@ -286,6 +286,10 @@ private:
+ 	void fm_json(nana::window parent = nullptr, const nlohmann::json *j = nullptr, const std::string key_path_to_expand = "");
+ 	void fm_sections();
+ 	void fm_playlist();
++	bool fm_playlist_rules(std::string &rules);
++	nana::timer inbox_timer;
++	void poll_inbox();
++	void split_playlist_into_queue(std::wstring url, size_t count, const std::string &rules_text);
+ 	void fm_formats();
+ 	void fm_subs();
+ 	void fm_suspend();
+diff --git a/ytdlp-interface/gui_bottom.cpp b/ytdlp-interface/gui_bottom.cpp
+index 85a1239..05c2773 100644
+--- a/ytdlp-interface/gui_bottom.cpp
++++ b/ytdlp-interface/gui_bottom.cpp
+@@ -326,6 +326,13 @@ void GUI::gui_bottom::from_json(const nlohmann::json &j)
+ 		playlist_vid_cmdinfo = to_wstring(j.at("playlist_vid_cmdinfo").get<std::string>());
+ 	if(j.contains("idx_error"))
+ 		idx_error = j.at("idx_error").get<int>();
++	if(j.contains("sections") && j["sections"].is_array())
++	{
++		sections.clear();
++		for(const auto &e : j["sections"])
++			if(e.is_object())
++				sections.emplace_back(to_wstring(e.value("start", std::string {})), to_wstring(e.value("end", std::string {})));
++	}
+ 	if(j.contains("is_yttab"))
+ 		is_yttab = j.at("is_yttab");
+ 	if(j.contains("is_ytplaylist"))
+@@ -375,6 +382,13 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
+ 		j["vidinfo"] = vidinfo;
+ 	if(!playlist_info.empty())
+ 		j["playlist_info"] = playlist_info;
++	if(!sections.empty())
++	{
++		nlohmann::json js = nlohmann::json::array();
++		for(const auto &sec : sections)
++			js.push_back(nlohmann::json::object({{"start", to_utf8(sec.first)}, {"end", to_utf8(sec.second)}}));
++		j["sections"] = js;
++	}
+ 	if(!strfmt.empty())
+ 	{
+ 		j["strfmt"] = to_utf8(strfmt);
+diff --git a/ytdlp-interface/main.cpp b/ytdlp-interface/main.cpp
+index 1b8ef0e..d93ca18 100644
+--- a/ytdlp-interface/main.cpp
++++ b/ytdlp-interface/main.cpp
+@@ -1,4 +1,6 @@
+ ﻿#include "gui.hpp"
++#include "tool_check.hpp"
++#include "browser/browser_install.hpp"
+ #pragma warning (disable: 4244)
+ 
+ 
+@@ -57,6 +59,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+ 			LocalFree(argv);
+ 			return 0;
+ 		}
++		else if(first_arg == L"install-browser-link" && argc > 2)
++		{
++			// Usage: ytdlp-interface.exe install-browser-link <extension id>
++			const auto msg {browser_install::install(appdir, nana::to_utf8(argv[2]))};
++			::MessageBoxW(nullptr, msg.c_str(), L"ytdlp-interface", MB_OK);
++			LocalFree(argv);
++			return 0;
++		}
+ 		else if(first_arg == L"cleanup")
+ 		{
+ 			fs::remove(fs::temp_directory_path() / "ytdlp-interface.exe", ec);
+@@ -128,7 +138,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+ 
+ 	fs::path confpath {util::get_sys_folder(FOLDERID_RoamingAppData) + L"\\ytdlp-interface.json"};
+ 	auto appdir_confpath {appdir / "ytdlp-interface.json"};
+-	if(util::is_dir_writable(appdir))
++	// portable.txt next to the exe forces settings into the app folder and never reads or writes the roaming profile.
++	const bool portable {fs::exists(appdir / "portable.txt", ec)};
++	if(portable)
++		confpath = appdir_confpath;
++	else if(util::is_dir_writable(appdir))
+ 	{
+ 		if(fs::exists(confpath) && !fs::exists(appdir_confpath))
+ 		{
+@@ -172,6 +186,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+ 
+ 	jconf.clear();
+ 
++	{
++		const auto missing {tool_check::check(GUI::conf.ytdlp_path.parent_path(), GUI::conf.ffmpeg_path, appdir)};
++		if(!missing.empty())
++		{
++			bool any_required {false};
++			for(const auto &m : missing) any_required = any_required || m.required;
++			msgbox mbox {any_required ? "ytdlp-interface - required tools missing" : "ytdlp-interface - optional tools missing"};
++			mbox.icon(any_required ? msgbox::icon_error : msgbox::icon_information);
++			(mbox << "These tools were not found. Place them in the folder shown, or set the path in Settings:\n\n" << tool_check::describe(missing))();
++		}
++	}
++
+ 	GUI gui;
+ 	gui.confpath = confpath;
+ 	gui.infopath = fs::path{confpath}.replace_filename("unfinished_qitems_data.json");
+diff --git a/ytdlp-interface/merge_job.hpp b/ytdlp-interface/merge_job.hpp
+new file mode 100644
+index 0000000..b47d5f6
+--- /dev/null
++++ b/ytdlp-interface/merge_job.hpp
+@@ -0,0 +1,62 @@
++#pragma once
++
++// Ordering and naming for merging section files after a download.
++// yt-dlp names each section file "<title> - section <start> to <end>.<ext>".
++
++#include <algorithm>
++#include <cctype>
++#include <filesystem>
++#include <string>
++#include <vector>
++
++#include "frame_capture.hpp"
++
++namespace merge_job
++{
++	// "Title - section 30 to 60.mp4" -> 30 (the start second). Returns -1 when no number is found.
++	inline long long section_start(const std::string &name)
++	{
++		const auto pos {name.rfind(" section ")};
++		if(pos == std::string::npos) return -1;
++		size_t i {pos + 9};
++		long long v {0};
++		bool any {false};
++		while(i < name.size() && std::isdigit(static_cast<unsigned char>(name[i])))
++		{
++			v = v * 10 + (name[i] - '0');
++			any = true;
++			++i;
++		}
++		return any ? v : -1;
++	}
++
++	// Sorts by section start, numerically, so "section 10" comes after "section 9".
++	template<class Path>
++	inline std::vector<Path> order_pieces(std::vector<Path> pieces)
++	{
++		std::stable_sort(pieces.begin(), pieces.end(), [](const Path &a, const Path &b)
++		{
++			return section_start(a.filename().string()) < section_start(b.filename().string());
++		});
++		return pieces;
++	}
++
++	// "Title - section 30 to 60" -> "Title". Names without the marker are returned unchanged.
++	inline std::string base_name(const std::string &stem)
++	{
++		const auto pos {stem.rfind(" - section ")};
++		if(pos != std::string::npos) return stem.substr(0, pos);
++		const auto pos2 {stem.rfind(" section ")};
++		if(pos2 != std::string::npos && section_start(stem) >= 0) return stem.substr(0, pos2);
++		return stem;
++	}
++
++	// Writes the concat list file content for the given pieces.
++	inline std::string concat_list(const std::vector<std::filesystem::path> &pieces)
++	{
++		std::string out;
++		for(const auto &p : pieces)
++			out += frame_capture::concat_line(p.string()) + "\n";
++		return out;
++	}
++}
+diff --git a/ytdlp-interface/queue.cpp b/ytdlp-interface/queue.cpp
+index 7630e4b..d5b04bb 100644
+--- a/ytdlp-interface/queue.cpp
++++ b/ytdlp-interface/queue.cpp
+@@ -1,4 +1,5 @@
+ ﻿#include "gui.hpp"
++#include "queue_rules.hpp"
+ #include "queue_access.hpp"
+ #include <codecvt>
+ #include <nana/gui/filebox.hpp>
+@@ -440,28 +441,19 @@ std::wstring GUI::queue_pop_menu(int x, int y)
+ 						mitem.enabled(false);
+ 						vidsel_item = {&m, mitem.index()};
+ 					}
+-					else m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
++					else
+ 					{
+-						lbq.item_from_value(url).select(false);
+-						url_of_item_to_delete = url;
+-						lbq.auto_draw(false);
+-						auto cat {lbq.append(item.text(2))};
+-						cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
+-						std::wstring first_url_in_list;
+-						for(unsigned n {0}; n < count; n++)
++						m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
+ 						{
+-							if(bottom.playlist_selection[n])
+-							{
+-								auto url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
+-								if(!n) first_url_in_list = url;
+-								add_url(url, false, false, cat.position());
+-							}
+-						}
+-						queue_save();
+-						if(!first_url_in_list.empty())
+-							lbq_erase_url_to_select = first_url_in_list;
+-						lbq.auto_draw(true);
+-					});
++							split_playlist_into_queue(url, count, "");
++						});
++						m.append("Split playlist with section rules...", [&, count, url](menu::item_proxy)
++						{
++							std::string rules;
++							if(fm_playlist_rules(rules))
++								split_playlist_into_queue(url, count, rules);
++						});
++					}
+ 				}
+ 				else if(bottom.is_yttab)
+ 				{
+@@ -546,6 +538,25 @@ std::wstring GUI::queue_pop_menu(int x, int y)
+ 			});
+ 			if(multiple_items)
+ 			{
++				{
++					std::vector<std::string> statuses;
++					std::vector<std::wstring> urls;
++					for(size_t cat {0}; cat < lbq.size_categ(); cat++)
++						for(auto it : lbq.at(cat))
++						{
++							statuses.push_back(it.text(3));
++							urls.push_back(it.value<lbqval_t>().url);
++						}
++					const auto targets {queue_rules::bulk_targets(statuses, queue_rules::bulk_action::retry_errors)};
++					if(!targets.empty())
++						m.append("Retry failed items (" + std::to_string(targets.size()) + ")", [this, urls, targets](menu::item_proxy)
++						{
++							for(auto idx : targets)
++								lbq.item_from_value(urls[idx]).text(3, "queued");
++							lbq.refresh_theme();
++							queue_save();
++						});
++				}
+ 				if(!startable.empty())
+ 				{
+ 					m.append("Start all", [&](menu::item_proxy)
+@@ -1354,4 +1365,59 @@ void GUI::queue_remove_item(std::wstring url, bool save)
+ 			});
+ 		}
+ 	}
+-}
+\ No newline at end of file
++}
++
++
++void GUI::split_playlist_into_queue(std::wstring url, size_t count, const std::string &rules_text)
++{
++	auto &bottom {bottoms.at(url)};
++	const bool use_rules {!rules_text.empty()};
++	std::vector<queue_rules::entry_rule> rules;
++	if(use_rules)
++	{
++		std::string err;
++		auto parsed {queue_rules::parse_rules(rules_text, &err)};
++		if(!parsed)
++		{
++			(::widgets::msgbox {*this, "ytdlp-interface - playlist section rules"}.icon(nana::msgbox::icon_error) << err)();
++			return;
++		}
++		rules = std::move(*parsed);
++	}
++
++	lbq.item_from_value(url).select(false);
++	url_of_item_to_delete = url;
++	lbq.auto_draw(false);
++	auto item {lbq.item_from_value(url)};
++	auto cat {lbq.append(item.text(2))};
++	cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
++	std::wstring first_url_in_list;
++	for(unsigned n {0}; n < count; n++)
++	{
++		if(!bottom.playlist_selection[n]) continue;
++
++		bool matched {false};
++		std::vector<queue_rules::range> secs;
++		if(use_rules)
++		{
++			secs = queue_rules::sections_for(rules, n + 1, &matched);
++			if(!matched) continue; // no rule covers this entry
++		}
++
++		auto child_url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
++		if(!n) first_url_in_list = child_url;
++		add_url(child_url, false, false, cat.position());
++		if(use_rules && bottoms.contains(child_url))
++		{
++			auto &child {bottoms.at(child_url)};
++			child.sections.clear();
++			for(const auto &r : secs)
++				child.sections.emplace_back(to_wstring(queue_rules::to_timestring(r.start)),
++					r.end < 0 ? std::wstring {} : to_wstring(queue_rules::to_timestring(r.end)));
++		}
++	}
++	queue_save();
++	if(!first_url_in_list.empty())
++		lbq_erase_url_to_select = first_url_in_list;
++	lbq.auto_draw(true);
++}
+diff --git a/ytdlp-interface/queue_rules.hpp b/ytdlp-interface/queue_rules.hpp
+new file mode 100644
+index 0000000..648ab2f
+--- /dev/null
++++ b/ytdlp-interface/queue_rules.hpp
+@@ -0,0 +1,185 @@
++#pragma once
++
++// Pure logic for queue work: per-entry playlist section rules, bulk action targets,
++// and whether a new item starts automatically. No GUI or Win32 code, so it can be tested anywhere.
++
++#include <cctype>
++#include <cstdio>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "frame_capture.hpp"
++
++namespace queue_rules
++{
++	// A time range in seconds. end < 0 means "to the end of the media".
++	struct range {
++		double start {0};
++		double end {-1};
++	};
++
++	struct entry_rule {
++		std::vector<std::pair<size_t, size_t>> items; // 1-based inclusive playlist index ranges
++		std::vector<range> sections;
++	};
++
++	namespace detail
++	{
++		inline std::string trim(const std::string &s)
++		{
++			size_t b {0}, e {s.size()};
++			while(b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
++			while(e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
++			return s.substr(b, e - b);
++		}
++
++		inline std::vector<std::string> split(const std::string &s, char sep)
++		{
++			std::vector<std::string> out;
++			size_t start {0};
++			while(true)
++			{
++				const auto pos {s.find(sep, start)};
++				out.push_back(trim(s.substr(start, pos == std::string::npos ? std::string::npos : pos - start)));
++				if(pos == std::string::npos) break;
++				start = pos + 1;
++			}
++			return out;
++		}
++
++		inline std::optional<size_t> parse_index(const std::string &s)
++		{
++			if(s.empty()) return std::nullopt;
++			size_t v {0};
++			for(char c : s)
++			{
++				if(!std::isdigit(static_cast<unsigned char>(c))) return std::nullopt;
++				v = v * 10 + static_cast<size_t>(c - '0');
++			}
++			return v == 0 ? std::nullopt : std::optional<size_t> {v};
++		}
++	}
++
++	// Grammar, one rule per ';':   <items> : <start>-<end> [, <start>-<end>]...
++	//   items:  "3", "1-5", or a comma list "1-3,7"
++	//   times:  [h:][m:]s, and "end" or an empty end means "to the end"
++	// Example: "1-3: 0:30-1:00; 7: 0-30, 45-end"
++	inline std::optional<std::vector<entry_rule>> parse_rules(const std::string &text, std::string *error = nullptr)
++	{
++		auto fail = [&](const std::string &msg) -> std::optional<std::vector<entry_rule>>
++		{
++			if(error) *error = msg;
++			return std::nullopt;
++		};
++		std::vector<entry_rule> rules;
++		for(const auto &chunk : detail::split(text, ';'))
++		{
++			if(chunk.empty()) continue;
++			const auto colon {chunk.find(':')};
++			if(colon == std::string::npos) return fail("missing ':' in \"" + chunk + "\"");
++			entry_rule rule;
++			for(const auto &part : detail::split(chunk.substr(0, colon), ','))
++			{
++				const auto dash {part.find('-')};
++				const auto a {detail::parse_index(part.substr(0, dash))};
++				const auto b {dash == std::string::npos ? a : detail::parse_index(part.substr(dash + 1))};
++				if(!a || !b || *b < *a) return fail("bad item range \"" + part + "\"");
++				rule.items.emplace_back(*a, *b);
++			}
++			for(const auto &part : detail::split(chunk.substr(colon + 1), ','))
++			{
++				const auto dash {part.find('-')};
++				if(dash == std::string::npos) return fail("section needs start-end: \"" + part + "\"");
++				const auto startstr {detail::trim(part.substr(0, dash))};
++				auto endstr {detail::trim(part.substr(dash + 1))};
++				const double start {frame_capture::parse_seconds(startstr)};
++				if(start < 0) return fail("bad start time \"" + startstr + "\"");
++				range r {start, -1};
++				if(!endstr.empty() && endstr != "end")
++				{
++					r.end = frame_capture::parse_seconds(endstr);
++					if(r.end < 0 || r.end <= start) return fail("bad end time \"" + endstr + "\"");
++				}
++				rule.sections.push_back(r);
++			}
++			rules.push_back(std::move(rule));
++		}
++		return rules;
++	}
++
++	// Sections for one playlist entry (1-based index). Every matching rule contributes its sections, in order.
++	// An empty result means the entry downloads whole, unless a rule set exists and matches nothing (then
++	// the caller should skip it). Use `matched` to tell those apart.
++	inline std::vector<range> sections_for(const std::vector<entry_rule> &rules, size_t index, bool *matched = nullptr)
++	{
++		std::vector<range> out;
++		bool any {false};
++		for(const auto &rule : rules)
++			for(const auto &[a, b] : rule.items)
++				if(index >= a && index <= b)
++				{
++					any = true;
++					out.insert(out.end(), rule.sections.begin(), rule.sections.end());
++					break;
++				}
++		if(matched) *matched = any;
++		return out;
++	}
++
++	// Seconds -> "h:mm:ss" or "m:ss" (whole seconds), in the format the sections dialog accepts.
++	inline std::string to_timestring(double seconds)
++	{
++		const auto total {static_cast<unsigned long long>(seconds < 0 ? 0 : seconds + 0.5)};
++		const auto h {total / 3600}, m {(total / 60) % 60}, sec {total % 60};
++		char buf[32];
++		if(h) std::snprintf(buf, sizeof buf, "%llu:%02llu:%02llu", h, m, sec);
++		else if(m) std::snprintf(buf, sizeof buf, "%llu:%02llu", m, sec);
++		else std::snprintf(buf, sizeof buf, "%llu", sec);
++		return buf;
++	}
++
++	// Bulk actions on the queue. The planner returns the indices of items the action applies to.
++	enum class bulk_action { start, stop, retry_errors, clear_done, skip };
++
++	inline bool status_is(const std::string &status, const char *prefix)
++	{
++		return status.starts_with(prefix);
++	}
++
++	// `statuses` are the queue's status texts, in queue order.
++	inline std::vector<size_t> bulk_targets(const std::vector<std::string> &statuses, bulk_action action)
++	{
++		std::vector<size_t> out;
++		for(size_t i {0}; i < statuses.size(); ++i)
++		{
++			const auto &s {statuses[i]};
++			bool hit {false};
++			switch(action)
++			{
++			case bulk_action::start:
++				hit = s == "queued" || status_is(s, "stopped");
++				break;
++			case bulk_action::stop:
++				hit = s == "started" || s.find('%') != std::string::npos || s == "downloading";
++				break;
++			case bulk_action::retry_errors:
++				hit = s == "error";
++				break;
++			case bulk_action::clear_done:
++				hit = s == "done";
++				break;
++			case bulk_action::skip:
++				hit = s == "queued" || status_is(s, "stopped") || s == "error";
++				break;
++			}
++			if(hit) out.push_back(i);
++		}
++		return out;
++	}
++
++	// A new item starts without the user only if the download dialog's auto-download box was checked.
++	// The box is unchecked by default, so new items wait in the queue.
++	inline bool autostart_new_item(bool dialog_checkbox) { return dialog_checkbox; }
++}
+diff --git a/ytdlp-interface/retry_policy.hpp b/ytdlp-interface/retry_policy.hpp
+new file mode 100644
+index 0000000..c3c28b4
+--- /dev/null
++++ b/ytdlp-interface/retry_policy.hpp
+@@ -0,0 +1,66 @@
++#pragma once
++
++// Decides whether a failed yt-dlp run should be retried, and how long to wait.
++// Pure logic, no Win32 dependencies, so it can be unit-tested anywhere.
++
++#include <algorithm>
++#include <cctype>
++#include <string>
++#include <string_view>
++
++namespace retry_policy
++{
++	inline std::string lower(std::string_view s)
++	{
++		std::string out {s};
++		std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++		return out;
++	}
++
++	// Errors that will not change on a retry: no point waiting.
++	inline bool is_permanent(std::string_view tail)
++	{
++		static constexpr std::string_view markers[] {
++			"private video", "video unavailable", "members-only", "members only", "age-restricted",
++			"sign in to confirm", "not available in your country", "copyright", "has been removed",
++			"this video has been removed", "unsupported url", "no video formats found", "is not a valid url",
++		};
++		const auto low {lower(tail)};
++		for(auto m : markers)
++			if(low.find(m) != std::string::npos) return true;
++		return false;
++	}
++
++	// Errors that usually go away on their own: network, throttling, server errors.
++	inline bool is_transient(std::string_view tail)
++	{
++		static constexpr std::string_view markers[] {
++			"http error 429", "http error 500", "http error 502", "http error 503", "http error 504",
++			"timed out", "timeout", "connection reset", "connection refused", "temporary failure",
++			"network is unreachable", "remote end closed", "incomplete data received", "unable to download",
++			"unable to connect", "tlsv1", "ssl", "name or service not known", "temporarily unavailable",
++		};
++		const auto low {lower(tail)};
++		for(auto m : markers)
++			if(low.find(m) != std::string::npos) return true;
++		return false;
++	}
++
++	// `attempt` is 1 for the first run. `max_retries` is how many retries are allowed after it.
++	// `working` is false when the user pressed stop; never retry then.
++	inline bool should_retry(unsigned attempt, unsigned max_retries, std::string_view tail, bool working)
++	{
++		if(!working || attempt == 0 || attempt > max_retries) return false;
++		if(tail.find("ERROR:") == std::string_view::npos) return false; // success or no error text
++		if(is_permanent(tail)) return false;
++		return is_transient(tail);
++	}
++
++	// Exponential backoff: 5s, 15s, 45s, ... capped at 300s.
++	inline unsigned backoff_seconds(unsigned attempt)
++	{
++		unsigned long long wait {5};
++		for(unsigned i {1}; i < attempt && wait < 300; ++i) wait *= 3;
++		return static_cast<unsigned>(std::min<unsigned long long>(wait, 300));
++	}
++}
+diff --git a/ytdlp-interface/site_profiles.hpp b/ytdlp-interface/site_profiles.hpp
+new file mode 100644
+index 0000000..83a9b2e
+--- /dev/null
++++ b/ytdlp-interface/site_profiles.hpp
+@@ -0,0 +1,55 @@
++#pragma once
++
++// Maps a URL's host to a preset name. The longest matching rule wins.
++// A rule "youtube.com" matches "youtube.com" and "www.youtube.com", not "notyoutube.com".
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace site_profiles
++{
++	using rule_list = std::vector<std::pair<std::string, std::string>>; // host rule -> preset name
++
++	inline std::string lower(std::string s)
++	{
++		for(auto &c : s)
++			if(c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
++		return s;
++	}
++
++	inline std::string host_of(std::string_view url)
++	{
++		const auto scheme {url.find("://")};
++		auto rest {scheme == std::string_view::npos ? url : url.substr(scheme + 3)};
++		const auto end {rest.find_first_of("/?#")};
++		std::string host {rest.substr(0, end)};
++		const auto at {host.rfind('@')};
++		if(at != std::string::npos) host.erase(0, at + 1);
++		const auto colon {host.find(':')};
++		if(colon != std::string::npos) host.erase(colon);
++		return lower(host);
++	}
++
++	inline std::string match(std::string_view url, const rule_list &rules)
++	{
++		const auto host {host_of(url)};
++		std::string best;
++		size_t best_len {0};
++		for(const auto &[rule_host, preset] : rules)
++		{
++			const auto rule {lower(rule_host)};
++			if(rule.empty()) continue;
++			const bool exact {host == rule};
++			const bool subdomain {host.size() > rule.size() && host.ends_with("." + rule)};
++			if((exact || subdomain) && rule.size() > best_len)
++			{
++				best = preset;
++				best_len = rule.size();
++			}
++		}
++		return best;
++	}
++}
+diff --git a/ytdlp-interface/storyboard.hpp b/ytdlp-interface/storyboard.hpp
+new file mode 100644
+index 0000000..67c9a99
+--- /dev/null
++++ b/ytdlp-interface/storyboard.hpp
+@@ -0,0 +1,106 @@
++#pragma once
++
++// Storyboard lookup: maps a timestamp to the sprite sheet fragment and tile that shows it.
++//
++// yt-dlp exposes a storyboard as a format with "rows", "columns", per-tile "width"/"height",
++// and "fragments" (one sprite sheet each, with its "duration"). Each sheet holds rows*columns
++// tiles that split the fragment duration evenly, in row-major order.
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "json.hpp"
++
++namespace storyboard
++{
++	struct fragment {
++		std::string url;
++		double duration {0};
++	};
++
++	struct sheet {
++		unsigned rows {0}, columns {0};
++		unsigned tile_width {0}, tile_height {0};
++		std::vector<fragment> fragments;
++	};
++
++	struct location {
++		size_t fragment_index {0};
++		unsigned tile_index {0};       // row-major within the sheet
++		unsigned x {0}, y {0};         // pixel offset of the tile inside the sheet
++		unsigned width {0}, height {0};
++		double tile_start {0};         // seconds from the start of the video
++	};
++
++	inline std::optional<sheet> from_format(const nlohmann::json &f)
++	{
++		if(!f.is_object() || !f.contains("fragments") || !f["fragments"].is_array()) return std::nullopt;
++		sheet s;
++		if(f.contains("rows") && f["rows"].is_number_unsigned()) s.rows = f["rows"].get<unsigned>();
++		if(f.contains("columns") && f["columns"].is_number_unsigned()) s.columns = f["columns"].get<unsigned>();
++		if(f.contains("width") && f["width"].is_number_unsigned()) s.tile_width = f["width"].get<unsigned>();
++		if(f.contains("height") && f["height"].is_number_unsigned()) s.tile_height = f["height"].get<unsigned>();
++		if(!s.rows || !s.columns) return std::nullopt;
++		for(const auto &frag : f["fragments"])
++		{
++			if(!frag.is_object() || !frag.contains("url") || !frag["url"].is_string()) continue;
++			fragment fr;
++			fr.url = frag["url"].get<std::string>();
++			if(frag.contains("duration") && frag["duration"].is_number()) fr.duration = frag["duration"].get<double>();
++			s.fragments.push_back(std::move(fr));
++		}
++		if(s.fragments.empty()) return std::nullopt;
++		return s;
++	}
++
++	// Returns the tile that covers `seconds`, or nullopt if the time is outside the storyboard.
++	inline std::optional<location> locate(const sheet &s, double seconds)
++	{
++		if(seconds < 0) return std::nullopt;
++		const unsigned tiles = s.rows * s.columns;
++		double start {0};
++		for(size_t i {0}; i < s.fragments.size(); ++i)
++		{
++			const auto &fr {s.fragments[i]};
++			if(fr.duration <= 0) continue;
++			if(seconds < start + fr.duration)
++			{
++				const double per_tile {fr.duration / tiles};
++				auto idx {static_cast<unsigned>((seconds - start) / per_tile)};
++				if(idx >= tiles) idx = tiles - 1;
++				location loc;
++				loc.fragment_index = i;
++				loc.tile_index = idx;
++				loc.x = (idx % s.columns) * s.tile_width;
++				loc.y = (idx / s.columns) * s.tile_height;
++				loc.width = s.tile_width;
++				loc.height = s.tile_height;
++				loc.tile_start = start + idx * per_tile;
++				return loc;
++			}
++			start += fr.duration;
++		}
++		return std::nullopt;
++	}
++
++	// Chooses the storyboard format with the largest tiles from a yt-dlp format list.
++	// A storyboard is a format whose format_note is "storyboard" or whose format_id starts with "sb".
++	inline std::optional<sheet> pick_from_formats(const nlohmann::json &formats)
++	{
++		if(!formats.is_array()) return std::nullopt;
++		std::optional<sheet> best;
++		for(const auto &f : formats)
++		{
++			if(!f.is_object()) continue;
++			const bool note_match {f.contains("format_note") && f["format_note"].is_string() && f["format_note"].get<std::string>() == "storyboard"};
++			const bool id_match {f.contains("format_id") && f["format_id"].is_string() && f["format_id"].get<std::string>().starts_with("sb")};
++			if(!note_match && !id_match) continue;
++			auto s {from_format(f)};
++			if(!s) continue;
++			if(!best || s->tile_width > best->tile_width) best = std::move(s);
++		}
++		return best;
++	}
++}
+diff --git a/ytdlp-interface/storyboard_image.hpp b/ytdlp-interface/storyboard_image.hpp
+new file mode 100644
+index 0000000..844e197
+--- /dev/null
++++ b/ytdlp-interface/storyboard_image.hpp
+@@ -0,0 +1,118 @@
++#pragma once
++
++// JPEG decode/encode for storyboard sprite sheets and tile thumbnails, using libjpeg-turbo
++// (already a project dependency). Memory source/destination API only: no file I/O here.
++
++#include <algorithm>
++#include <csetjmp>
++#include <cstdlib>
++#include <cstdint>
++#include <cstdio>
++#include <vector>
++
++#include <jpeglib.h>
++
++namespace storyboard_image
++{
++	struct rgb_image
++	{
++		unsigned width {0}, height {0};
++		std::vector<std::uint8_t> pixels; // RGB, row-major, 3 bytes per pixel
++	};
++
++	namespace detail
++	{
++		struct jpeg_error
++		{
++			jpeg_error_mgr pub;
++			std::jmp_buf jump;
++		};
++
++		inline void on_error(j_common_ptr cinfo)
++		{
++			auto *err {reinterpret_cast<jpeg_error *>(cinfo->err)};
++			std::longjmp(err->jump, 1);
++		}
++	}
++
++	inline bool decode_jpeg(const std::vector<std::uint8_t> &data, rgb_image &out)
++	{
++		if(data.empty()) return false;
++		jpeg_decompress_struct cinfo {};
++		detail::jpeg_error jerr {};
++		cinfo.err = jpeg_std_error(&jerr.pub);
++		jerr.pub.error_exit = detail::on_error;
++		if(setjmp(jerr.jump))
++		{
++			jpeg_destroy_decompress(&cinfo);
++			return false;
++		}
++		jpeg_create_decompress(&cinfo);
++		jpeg_mem_src(&cinfo, data.data(), static_cast<unsigned long>(data.size()));
++		jpeg_read_header(&cinfo, TRUE);
++		cinfo.out_color_space = JCS_RGB;
++		jpeg_start_decompress(&cinfo);
++		out.width = cinfo.output_width;
++		out.height = cinfo.output_height;
++		out.pixels.assign(static_cast<size_t>(out.width) * out.height * 3, 0);
++		while(cinfo.output_scanline < cinfo.output_height)
++		{
++			JSAMPROW row {out.pixels.data() + static_cast<size_t>(cinfo.output_scanline) * out.width * 3};
++			jpeg_read_scanlines(&cinfo, &row, 1);
++		}
++		jpeg_finish_decompress(&cinfo);
++		jpeg_destroy_decompress(&cinfo);
++		return true;
++	}
++
++	// Copies a rectangle out of `src`. Returns false if the rectangle is outside the image.
++	inline bool crop(const rgb_image &src, unsigned x, unsigned y, unsigned w, unsigned h, rgb_image &out)
++	{
++		if(w == 0 || h == 0 || x + w > src.width || y + h > src.height) return false;
++		out.width = w;
++		out.height = h;
++		out.pixels.resize(static_cast<size_t>(w) * h * 3);
++		for(unsigned row {0}; row < h; ++row)
++		{
++			const auto *from {src.pixels.data() + ((static_cast<size_t>(y) + row) * src.width + x) * 3};
++			std::copy(from, from + static_cast<size_t>(w) * 3, out.pixels.data() + static_cast<size_t>(row) * w * 3);
++		}
++		return true;
++	}
++
++	inline bool encode_jpeg(const rgb_image &img, int quality, std::vector<std::uint8_t> &out)
++	{
++		if(img.width == 0 || img.height == 0 || img.pixels.size() != static_cast<size_t>(img.width) * img.height * 3) return false;
++		jpeg_compress_struct cinfo {};
++		detail::jpeg_error jerr {};
++		cinfo.err = jpeg_std_error(&jerr.pub);
++		jerr.pub.error_exit = detail::on_error;
++		unsigned char *buf {nullptr};
++		unsigned long buf_size {0};
++		if(setjmp(jerr.jump))
++		{
++			jpeg_destroy_compress(&cinfo);
++			std::free(buf);
++			return false;
++		}
++		jpeg_create_compress(&cinfo);
++		jpeg_mem_dest(&cinfo, &buf, &buf_size);
++		cinfo.image_width = img.width;
++		cinfo.image_height = img.height;
++		cinfo.input_components = 3;
++		cinfo.in_color_space = JCS_RGB;
++		jpeg_set_defaults(&cinfo);
++		jpeg_set_quality(&cinfo, quality, TRUE);
++		jpeg_start_compress(&cinfo, TRUE);
++		while(cinfo.next_scanline < cinfo.image_height)
++		{
++			JSAMPROW row {const_cast<std::uint8_t *>(img.pixels.data()) + static_cast<size_t>(cinfo.next_scanline) * img.width * 3};
++			jpeg_write_scanlines(&cinfo, &row, 1);
++		}
++		jpeg_finish_compress(&cinfo);
++		out.assign(buf, buf + buf_size);
++		std::free(buf);
++		jpeg_destroy_compress(&cinfo);
++		return true;
++	}
++}
+diff --git a/ytdlp-interface/tool_check.hpp b/ytdlp-interface/tool_check.hpp
+new file mode 100644
+index 0000000..2b2b199
+--- /dev/null
++++ b/ytdlp-interface/tool_check.hpp
+@@ -0,0 +1,81 @@
++#pragma once
++
++// Runtime detection of external tools (yt-dlp, ffmpeg, ffprobe, deno).
++// These binaries are not shipped in the package; the user supplies them.
++// Searches the configured folder first, then the application folder, then PATH.
++
++#include <filesystem>
++#include <string>
++#include <vector>
++
++#include <windows.h>
++
++namespace tool_check
++{
++	namespace fs = std::filesystem;
++
++	struct missing_tool
++	{
++		std::wstring name;      // e.g. L"ffmpeg.exe"
++		fs::path expected_dir;  // folder the user should place it in
++		bool required;          // false = optional feature only
++	};
++
++	inline bool file_exists(const fs::path &p)
++	{
++		std::error_code ec;
++		return !p.empty() && fs::is_regular_file(p, ec) && !ec;
++	}
++
++	inline bool on_path(const std::wstring &exe)
++	{
++		wchar_t buf[MAX_PATH] {};
++		DWORD n {SearchPathW(nullptr, exe.c_str(), nullptr, MAX_PATH, buf, nullptr)};
++		return n > 0 && n < MAX_PATH;
++	}
++
++	// Returns true if `exe` is found in any of the candidate folders or on PATH.
++	inline bool found(const std::wstring &exe, const std::vector<fs::path> &folders)
++	{
++		for(const auto &dir : folders)
++			if(!dir.empty() && file_exists(dir / exe))
++				return true;
++		return on_path(exe);
++	}
++
++	// `ytdlp_dir`, `ffmpeg_dir`: folders from settings (may be empty or relative).
++	// `appdir`: the folder containing ytdlp-interface.exe.
++	inline std::vector<missing_tool> check(const fs::path &ytdlp_dir, const fs::path &ffmpeg_dir, const fs::path &appdir)
++	{
++		std::vector<missing_tool> missing;
++
++		const std::vector<fs::path> ytdlp_search {ytdlp_dir, appdir};
++		if(!found(L"yt-dlp.exe", ytdlp_search) && !found(L"yt-dlp_win7.exe", ytdlp_search) &&
++			!found(L"yt-dlp_x86.exe", ytdlp_search) && !found(L"yt-dlp_x86_win7.exe", ytdlp_search))
++			missing.push_back({L"yt-dlp.exe", appdir, true});
++
++		const std::vector<fs::path> ff_search {ffmpeg_dir, appdir};
++		if(!found(L"ffmpeg.exe", ff_search))
++			missing.push_back({L"ffmpeg.exe", ffmpeg_dir.empty() ? appdir : ffmpeg_dir, true});
++		if(!found(L"ffprobe.exe", ff_search))
++			missing.push_back({L"ffprobe.exe", ffmpeg_dir.empty() ? appdir : ffmpeg_dir, true});
++
++		const std::vector<fs::path> deno_search {appdir};
++		if(!found(L"deno.exe", deno_search))
++			missing.push_back({L"deno.exe", appdir, false}); // YouTube formats may be missing without it
++
++		return missing;
++	}
++
++	// Human-readable summary for the startup dialog.
++	inline std::wstring describe(const std::vector<missing_tool> &missing)
++	{
++		std::wstring text;
++		for(const auto &m : missing)
++		{
++			text += L"  " + m.name + (m.required ? L"" : L"  (optional, recommended)") + L"\n";
++			text += L"      expected in: " + m.expected_dir.wstring() + L"\n";
++		}
++		return text;
++	}
++}
+diff --git a/ytdlp-interface/types.cpp b/ytdlp-interface/types.cpp
+index caec58b..35ceed0 100644
+--- a/ytdlp-interface/types.cpp
++++ b/ytdlp-interface/types.cpp
+@@ -1,4 +1,4 @@
+-#include "types.hpp"
++﻿#include "types.hpp"
+ #include "icons.hpp"
+ #include "util.hpp"
+ #include "gui.hpp"
+@@ -381,6 +381,18 @@ void settings_t::to_jpreset(nlohmann::json &j) const
+ 	j["fmt1"] = to_utf8(fmt1);
+ 	j["fmt2"] = to_utf8(fmt2);
+ 	j["ratelim"] = ratelim;
++	j["max_tbr"] = max_tbr;
++	j["cookie_profile"] = cookie_profile;
++	j["max_retries"] = max_retries;
++	j["merge_sections"] = merge_sections;
++	j["merge_mode"] = merge_mode;
++	{
++		nlohmann::json sp = nlohmann::json::array();
++		for(const auto &[host, preset] : site_profiles)
++			sp.push_back(nlohmann::json::object({{"host", host}, {"preset", preset}}));
++		j["site_profiles"] = sp;
++	}
++	j["archive_path"] = nana::to_utf8(archive_path.wstring());
+ 	j["ratelim_unit"] = ratelim_unit;
+ 	j["cbsubs"] = cbsubs;
+ 	j["cbthumb"] = cbthumb;
+@@ -445,6 +457,17 @@ void settings_t::from_jpreset(const nlohmann::json &j)
+ 	fmt1 = to_wstring(j["fmt1"].get<std::string>());
+ 	fmt2 = to_wstring(j["fmt2"].get<std::string>());
+ 	ratelim = j["ratelim"];
++	max_tbr = j.value("max_tbr", 0.0);
++	cookie_profile = j.value("cookie_profile", std::string {});
++	max_retries = j.value("max_retries", 3u);
++	merge_sections = j.value("merge_sections", false);
++	merge_mode = j.value("merge_mode", 0u);
++	site_profiles.clear();
++	if(j.contains("site_profiles") && j["site_profiles"].is_array())
++		for(const auto &e : j["site_profiles"])
++			if(e.is_object())
++				site_profiles.emplace_back(e.value("host", std::string {}), e.value("preset", std::string {}));
++	archive_path = nana::to_wstring(j.value("archive_path", std::string {}));
+ 	ratelim_unit = j["ratelim_unit"];
+ 	cbsubs = j["cbsubs"];
+ 	cbthumb = j["cbthumb"];
+@@ -524,6 +547,8 @@ void settings_t::from_preset(const settings_t &p)
+ 	fmt1 = p.fmt1;
+ 	fmt2 = p.fmt2;
+ 	ratelim = p.ratelim;
++	max_tbr = p.max_tbr;
++	cookie_profile = p.cookie_profile;
+ 	ratelim_unit = p.ratelim_unit;
+ 	cbsubs = p.cbsubs;
+ 	cbthumb = p.cbthumb;
+@@ -581,6 +606,8 @@ bool settings_t::equals_preset(const settings_t &p)
+ 		outpath == p.outpath &&
+ 		fmt1 == p.fmt1 &&
+ 		fmt2 == p.fmt2 &&
++		max_tbr == p.max_tbr &&
++		cookie_profile == p.cookie_profile &&
+ 		ratelim == p.ratelim &&
+ 		ratelim_unit == p.ratelim_unit &&
+ 		cbsubs == p.cbsubs &&
+@@ -675,6 +702,8 @@ void settings_t::to_json(nlohmann::json &j) const
+ 	j["fmt1"] = to_utf8(fmt1);
+ 	j["fmt2"] = to_utf8(fmt2);
+ 	j["ratelim"] = ratelim;
++	j["max_tbr"] = max_tbr;
++	j["cookie_profile"] = cookie_profile;
+ 	j["com_chap"] = com_chap;
+ 	j["ratelim_unit"] = ratelim_unit;
+ 	j["cbsubs"] = cbsubs;
+@@ -784,6 +813,8 @@ void settings_t::from_json(const nlohmann::json &j)
+ 	fmt1 = to_wstring(j["fmt1"].get<std::string>());
+ 	fmt2 = to_wstring(j["fmt2"].get<std::string>());
+ 	ratelim = j["ratelim"];
++	max_tbr = j.value("max_tbr", 0.0);
++	cookie_profile = j.value("cookie_profile", std::string {});
+ 	ratelim_unit = j["ratelim_unit"];
+ 	if(j.contains("cbkeyframes")) // v1.1
+ 	{
+diff --git a/ytdlp-interface/types.hpp b/ytdlp-interface/types.hpp
+index b1a85af..84442df 100644
+--- a/ytdlp-interface/types.hpp
++++ b/ytdlp-interface/types.hpp
+@@ -1,4 +1,4 @@
+-#pragma once
++﻿#pragma once
+ 
+ #include <chrono>
+ #include <unordered_set>
+@@ -112,7 +112,13 @@ struct settings_t
+ 	std::vector<std::pair<std::string, std::vector<std::string>>> unfinished_queue_items;
+ 	std::unordered_set<std::wstring> outpaths;
+ 	std::map<std::wstring, std::string> playsel_strings;
+-	double ratelim {0}, contrast {.1};
++	double ratelim {0}, contrast {.1}, max_tbr {0};
++	unsigned max_retries {3};
++	std::filesystem::path archive_path;
++	std::vector<std::pair<std::string, std::string>> site_profiles; // host rule -> preset name
++	std::string cookie_profile; // browser profile folder, e.g. "Default" or "Profile 1"
++	bool merge_sections {false};
++	unsigned merge_mode {0}; // 0 = stream copy (fast), 1 = re-encode (exact)
+ 	unsigned ratelim_unit {1}, pref_res {0}, pref_video {0}, pref_audio {0}, cbtheme {2}, max_argsets {10}, max_outpaths {10},
+ 		max_concurrent_downloads {1}, output_buffer_size {30000}, pref_vcodec {0}, pref_acodec {0}, com_chap {0}, com_cookies {0},
+ 		max_data_threads {4}, ytdlp_update_channel {1}, esckey_action {2};
+diff --git a/ytdlp-interface/ytdlp-interface.vcxproj b/ytdlp-interface/ytdlp-interface.vcxproj
+index 70dbe71..f2a567f 100644
+--- a/ytdlp-interface/ytdlp-interface.vcxproj
++++ b/ytdlp-interface/ytdlp-interface.vcxproj
+@@ -207,6 +207,7 @@
+     <ClCompile Include="forms\form_input.cpp" />
+     <ClCompile Include="forms\form_json.cpp" />
+     <ClCompile Include="forms\form_playlist.cpp" />
++    <ClCompile Include="forms\form_playlist_rules.cpp" />
+     <ClCompile Include="forms\form_sections.cpp" />
+     <ClCompile Include="forms\form_settings.cpp" />
+     <ClCompile Include="forms\form_subs.cpp" />

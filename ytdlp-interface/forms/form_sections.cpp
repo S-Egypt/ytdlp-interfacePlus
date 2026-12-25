@@ -1,5 +1,15 @@
 #include "../gui.hpp"
 #include <regex>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string_view>
+#include "../storyboard.hpp"
+#include "../storyboard_image.hpp"
+#include "../frame_capture.hpp"
+#include "../format_cap.hpp"
 
 
 void GUI::fm_sections()
@@ -12,13 +22,19 @@ void GUI::fm_sections()
 	themed_form fm {nullptr, *this, {}, appear::decorate<appear::minimize>{}};
 	fm.caption(title + " - media sections");
 	fm.snap(conf.cbsnap);
-	fm.center(788, 678);
+	fm.center(788, 900);
 	fm.div(R"(vert margin=[15,20,20,20] 
 		<weight=115 <l_help>> <weight=20> 
 		<weight=25
 			<l_start weight=142> <weight=10> <tbfirst weight=80> <weight=10> <l_end weight=16> <weight=10> <tbsecond weight=80>
 			<weight=20> <btnadd weight=100> <weight=20> <btnremove weight=150> <weight=20> <btnclear weight=90>
 		>
+		<weight=30 <btnstory weight=150> <weight=10> <btnframe weight=150> <weight=10> <l_fr weight=70> <tbres weight=60>>
+		<weight=10>
+		<weight=220 <pic_sb>>
+		<weight=10>
+		<weight=25 <cbmerge weight=330> <weight=10> <l_est>>
+		<weight=10>
 		<weight=20> <lbs> <weight=20> 
 		<weight=35 <> <btnclose weight=100> <>>
 	)");
@@ -68,6 +84,13 @@ void GUI::fm_sections()
 		btnclose {fm, "Close"};
 	::widgets::Listbox lbs {fm, nullptr, true};
 	tbox tbfirst {fm}, tbsecond {fm};
+	::widgets::Button btnstory {fm, "Show storyboard frame", true}, btnframe {fm, "Save frame to file", true};
+	::widgets::Label l_fr {fm, "Height:"}, l_est {fm, ""};
+	tbox tbres {fm};
+	::widgets::cbox cbmerge {fm, "Merge sections into one file after download"};
+	nana::picture pic_sb {fm};
+	pic_sb.stretchable(true);
+	pic_sb.align(align::center, align_v::center);
 
 	fm["l_help"] << l_help;
 	fm["l_start"] << l_start;
@@ -79,6 +102,13 @@ void GUI::fm_sections()
 	fm["btnadd"] << btnadd;
 	fm["btnremove"] << btnremove;
 	fm["btnclear"] << btnclear;
+	fm["btnstory"] << btnstory;
+	fm["btnframe"] << btnframe;
+	fm["l_fr"] << l_fr;
+	fm["tbres"] << tbres;
+	fm["cbmerge"] << cbmerge;
+	fm["l_est"] << l_est;
+	fm["pic_sb"] << pic_sb;
 
 	lbs.sortable(false);
 	lbs.show_header(false);
@@ -203,6 +233,113 @@ void GUI::fm_sections()
 		lbs.at(0).append(text).select(true);
 		lbs.at(0).back().value(make_pair<wstring, wstring>(to_wstring(first), to_wstring(second)));
 		tbfirst.focus();
+	});
+
+
+	// ---- live size estimate for the time fields
+	auto update_est = [&]
+	{
+		const auto start {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
+		const auto endtxt {to_utf8(tbsecond.text())};
+		const double duration {bottom.vidinfo_contains("duration") && bottom.vidinfo["duration"].is_number() ? bottom.vidinfo["duration"].get<double>() : 0.0};
+		double end {endtxt.empty() || endtxt == "0" ? duration : frame_capture::parse_seconds(endtxt)};
+		if(start < 0 || end < 0 || end <= start || duration <= 0)
+		{
+			l_est.caption("");
+			return;
+		}
+		const double tbr {bottom.vidinfo_contains("formats") ? format_cap::total_tbr(bottom.vidinfo["formats"]) : 0.0};
+		const auto bytes {format_cap::estimate_bytes_for_seconds(tbr, end - start)};
+		l_est.caption(bytes ? "about " + util::int_to_filesize(bytes) + " for " + std::to_string(static_cast<long long>(end - start)) + " s" : "");
+	};
+	tbfirst.events().text_changed([&] { update_est(); });
+	tbsecond.events().text_changed([&] { update_est(); });
+	update_est();
+
+	cbmerge.check(conf.merge_sections);
+	cbmerge.events().checked([&] { conf.merge_sections = cbmerge.checked(); });
+
+	// ---- storyboard preview: decode the sprite sheet, crop the tile for the time, show it stretched to the box
+	auto sheet_cache {std::make_shared<std::map<std::string, storyboard_image::rgb_image>>()};
+	btnstory.events().click([&]
+	{
+		const auto sheet {bottom.vidinfo_contains("formats") ? storyboard::pick_from_formats(bottom.vidinfo["formats"]) : std::nullopt};
+		if(!sheet)
+		{
+			(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "no storyboard is available for this video")();
+			return;
+		}
+		const auto seconds {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
+		const auto loc {seconds < 0 ? std::nullopt : storyboard::locate(*sheet, seconds)};
+		if(!loc)
+		{
+			(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "the start time is outside the storyboard")();
+			return;
+		}
+		const auto &url {sheet->fragments[loc->fragment_index].url};
+		auto &img {(*sheet_cache)[url]};
+		if(img.pixels.empty())
+		{
+			std::string err;
+			const auto bytes {util::get_inet_res(url, &err)};
+			std::vector<std::uint8_t> data {bytes.begin(), bytes.end()};
+			if(!storyboard_image::decode_jpeg(data, img))
+			{
+				sheet_cache->erase(url);
+				(::widgets::msgbox {fm, "storyboard"}.icon(nana::msgbox::icon_error) << "could not load the storyboard image")();
+				return;
+			}
+		}
+		storyboard_image::rgb_image tile;
+		std::vector<std::uint8_t> jpeg;
+		if(!storyboard_image::crop(img, loc->x, loc->y, loc->width, loc->height, tile) || !storyboard_image::encode_jpeg(tile, 92, jpeg))
+			return;
+		nana::paint::image pimg;
+		pimg.open(jpeg.data(), jpeg.size());
+		if(!pimg.empty())
+			pic_sb.load(pimg);
+	});
+
+	// ---- save one exact frame: resolve the stream URL for the chosen height, then seek with ffmpeg
+	btnframe.events().click([&]
+	{
+		const auto seconds {frame_capture::parse_seconds(to_utf8(tbfirst.text()))};
+		if(seconds < 0)
+		{
+			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "enter a valid start time first")();
+			return;
+		}
+		const auto height_txt {to_utf8(tbres.text())};
+		const unsigned height {height_txt.empty() ? 0u : static_cast<unsigned>(std::stoul(height_txt))};
+		const auto page {to_utf8(bottom.url)};
+		const auto ytdlp {L'"' + conf.ytdlp_path.wstring() + L"\" "};
+		const auto resolved {util::run_piped_process(ytdlp + to_wstring(frame_capture::resolve_stream_args(page, height)))};
+		std::string stream;
+		std::istringstream lines {resolved};
+		for(std::string line; std::getline(lines, line);)
+		{
+			while(!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+			if(line.starts_with("http")) { stream = line; break; }
+		}
+		if(stream.empty())
+		{
+			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "could not get a stream URL for this video:\n\n" << resolved)();
+			return;
+		}
+		std::string name {bottom.media_title.empty() ? std::string {"frame"} : bottom.media_title};
+		for(auto &c : name)
+			if(std::string_view {"\\/:*?\"<>|"}.find(c) != std::string_view::npos) c = '_';
+		auto stamp {frame_capture::timestamp(seconds)};
+		for(auto &c : stamp)
+			if(c == ':') c = '-';
+		const auto out {bottom.outpath / (to_wstring(name + " frame " + stamp) + L".jpg")};
+		const auto ffmpeg {conf.ffmpeg_path.empty() ? fs::path {"ffmpeg.exe"} : conf.ffmpeg_path / "ffmpeg.exe"};
+		const auto ffout {util::run_piped_process(L'"' + ffmpeg.wstring() + L"\" " + to_wstring(frame_capture::grab_frame_args(stream, seconds, to_utf8(out.wstring()))))};
+		std::error_code ec;
+		if(fs::exists(out, ec))
+			(::widgets::msgbox {fm, "frame saved"} << "saved to:\n" << out.wstring())();
+		else
+			(::widgets::msgbox {fm, "frame"}.icon(nana::msgbox::icon_error) << "ffmpeg did not create the frame:\n\n" << ffout)();
 	});
 
 	fm.events().unload([&]
