@@ -318,6 +318,7 @@ private:
 	void fm_playlist();
 	bool fm_playlist_rules(std::string &rules);
 	nana::timer inbox_timer;
+        std::wstring url_of_item_to_delete;
 	void poll_inbox();
 	void split_playlist_into_queue(std::wstring url, size_t count, const std::string &rules_text);
 	void fm_formats();

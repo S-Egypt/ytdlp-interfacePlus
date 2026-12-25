@@ -446,12 +446,16 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						m.append("Split playlist (add videos to queue)", [&, count, url](menu::item_proxy)
 						{
 							split_playlist_into_queue(url, count, "");
+							url_of_item_to_delete = url;
 						});
 						m.append("Split playlist with section rules...", [&, count, url](menu::item_proxy)
 						{
 							std::string rules;
 							if(fm_playlist_rules(rules))
+							{
 								split_playlist_into_queue(url, count, rules);
+								url_of_item_to_delete = url;
+							}
 						});
 					}
 				}
@@ -1386,7 +1390,6 @@ void GUI::split_playlist_into_queue(std::wstring url, size_t count, const std::s
 	}
 
 	lbq.item_from_value(url).select(false);
-	url_of_item_to_delete = url;
 	lbq.auto_draw(false);
 	auto item {lbq.item_from_value(url)};
 	auto cat {lbq.append(item.text(2))};
@@ -1404,7 +1407,7 @@ void GUI::split_playlist_into_queue(std::wstring url, size_t count, const std::s
 			if(!matched) continue; // no rule covers this entry
 		}
 
-		auto child_url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
+		auto child_url {nana::to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
 		if(!n) first_url_in_list = child_url;
 		add_url(child_url, false, false, cat.position());
 		if(use_rules && bottoms.contains(child_url))
@@ -1412,8 +1415,8 @@ void GUI::split_playlist_into_queue(std::wstring url, size_t count, const std::s
 			auto &child {bottoms.at(child_url)};
 			child.sections.clear();
 			for(const auto &r : secs)
-				child.sections.emplace_back(to_wstring(queue_rules::to_timestring(r.start)),
-					r.end < 0 ? std::wstring {} : to_wstring(queue_rules::to_timestring(r.end)));
+				child.sections.emplace_back(nana::to_wstring(queue_rules::to_timestring(r.start)),
+					r.end < 0 ? std::wstring {} : nana::to_wstring(queue_rules::to_timestring(r.end)));
 		}
 	}
 	queue_save();
