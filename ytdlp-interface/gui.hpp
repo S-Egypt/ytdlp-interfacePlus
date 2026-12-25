@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <iostream>
-#include <atlbase.h> // CComPtr
 #include <Shobjidl.h> // ITaskbarList3
 #include <nana/gui/timer.hpp>
 
@@ -24,6 +23,37 @@ const int YTDLP_DOWNLOAD {0}, YTDLP_POSTPROCESS {1}, ADD_URL {2};
 const bool X64 {INTPTR_MAX == INT64_MAX}, win7 {util::is_win7()};
 const std::string ytdlp_fname {X64 ? (win7 ? "yt-dlp_win7.exe" : "yt-dlp.exe") : (win7 ? "yt-dlp_x86_win7.exe" : "yt-dlp_x86.exe")};
 
+
+// Minimal owning pointer for ITaskbarList3, replacing ATL's CComPtr so no ATL install is needed.
+class taskbar_ptr
+{
+public:
+	taskbar_ptr() = default;
+	taskbar_ptr(const taskbar_ptr &) = delete;
+	taskbar_ptr &operator=(const taskbar_ptr &) = delete;
+	~taskbar_ptr() { Release(); }
+
+	HRESULT CoCreateInstance(const CLSID &clsid)
+	{
+		Release();
+		return ::CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&p));
+	}
+
+	void Release()
+	{
+		if(p)
+		{
+			p->Release();
+			p = nullptr;
+		}
+	}
+
+	ITaskbarList3 *operator->() const { return p; }
+	explicit operator bool() const { return p != nullptr; }
+
+private:
+	ITaskbarList3 *p {nullptr};
+};
 
 class GUI : public themed_form, IDropTarget
 {
@@ -58,7 +88,7 @@ private:
 		close_when_finished {false}, bot_showing {false};
 	std::thread thr_updater, thr_releases, thr_versions, thr_ver_ffmpeg, thr_thumb, thr_menu_start_stop, thr_releases_ffmpeg, thr_releases_ytdlp,
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
-	CComPtr<ITaskbarList3> i_taskbar;
+	taskbar_ptr i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
 	const std::string ver_tag {"v2.21.1"}, title {"ytdlp-interface " + ver_tag/*.substr(0, 5)*/};
 	const unsigned MINW {900}, MINH {700}; // min client area size
