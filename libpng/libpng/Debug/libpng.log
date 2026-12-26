@@ -1,0 +1,50 @@
+﻿  adler32.c
+  compress.c
+  crc32.c
+  deflate.c
+  gzclose.c
+  gzlib.c
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(156,5): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(160,9): warning C4996: 'open': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _open. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(184,24): warning C4996: 'lseek': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _lseek. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(221,5): warning C4996: 'sprintf': This function or variable may be unsafe. Consider using sprintf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(268,9): warning C4996: 'lseek': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _lseek. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(309,15): warning C4996: 'lseek': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _lseek. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(404,14): warning C4996: 'lseek': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _lseek. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(514,5): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(515,5): warning C4996: 'strcat': This function or variable may be unsafe. Consider using strcat_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzlib.c(516,5): warning C4996: 'strcat': This function or variable may be unsafe. Consider using strcat_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+  gzread.c
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzread.c(31,15): warning C4996: 'read': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _read. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzread.c(37,34): warning C4996: 'strerror': This function or variable may be unsafe. Consider using strerror_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzread.c(650,11): warning C4996: 'close': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _close. See online help for details.
+  gzwrite.c
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzwrite.c(79,33): warning C4996: 'write': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _write. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzwrite.c(81,42): warning C4996: 'strerror': This function or variable may be unsafe. Consider using strerror_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzwrite.c(333,11): warning C4996: '_vsnprintf': This function or variable may be unsafe. Consider using _vsnprintf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\vc_2026_projects\libpng\packages\zlib.static.1.2.5\build\native\src\gzwrite.c(528,12): warning C4996: 'close': The POSIX name for this item is deprecated. Instead, use the ISO C and C++ conformant name: _close. See online help for details.
+  infback.c
+  inffast.c
+  inflate.c
+  inftrees.c
+  trees.c
+  uncompr.c
+  zutil.c
+  Generating Code...
+  png.c
+  pngerror.c
+  pngget.c
+  pngmem.c
+  pngpread.c
+  pngread.c
+  pngrio.c
+  pngrtran.c
+  pngrutil.c
+  pngset.c
+  pngtrans.c
+  pngwio.c
+  pngwrite.c
+  pngwtran.c
+  pngwutil.c
+  Generating Code...
+  libpng.vcxproj -> C:\vc_2026_projects\libpng\Debug\libpng.lib
