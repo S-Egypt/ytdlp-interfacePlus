@@ -1,0 +1,30 @@
+# Build output
+/x64/
+/x86/
+/Debug/
+/Release/
+/out/
+/obj/
+/bin/
+/.vs/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.tlog
+*.idb
+*.ipch
+*.user
+*.log
+
+# Libraries extracted locally (rebuilt on each PC)
+/nana/
+/bit7z/
+/libpng/
+/libjpeg-turbo-3.1.2/
+/ytdlp-interface dependencies/
+
+# Built executables
+*.exe
+*.dll
+*.lib

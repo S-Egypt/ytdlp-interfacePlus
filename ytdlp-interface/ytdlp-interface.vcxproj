@@ -96,7 +96,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2\src;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>NotSet</SubSystem>
@@ -117,7 +117,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2\src;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>NotSet</SubSystem>
@@ -145,7 +145,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <DebugInformationFormat>None</DebugInformationFormat>
       <Optimization>MinSpace</Optimization>
-      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2\src;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>NotSet</SubSystem>
@@ -180,7 +180,7 @@
       <WholeProgramOptimization>true</WholeProgramOptimization>
       <ExceptionHandling>Sync</ExceptionHandling>
       <Optimization>MinSpace</Optimization>
-      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)..\nana\include;$(SolutionDir)..\bit7z\include;$(SolutionDir)..\libjpeg-turbo-3.1.2\src;$(SolutionDir)..\libjpeg-turbo-3.1.2\out\build\$(Platform)-$(Configuration)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>NotSet</SubSystem>
