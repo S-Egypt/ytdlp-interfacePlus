@@ -384,6 +384,19 @@ void settings_t::to_jpreset(nlohmann::json &j) const
 	j["max_tbr"] = max_tbr;
 	j["cookie_profile"] = cookie_profile;
 	j["max_retries"] = max_retries;
+	j["default_audio_lang"] = default_audio_lang;
+	j["page_size"] = page_size;
+	j["report_window"] = report_window;
+	j["player_path"] = player_path;
+	j["player_args"] = player_args;
+	j["audio_low_kbps"] = audio_low_kbps;
+	j["audio_sample_rate"] = audio_sample_rate;
+	{
+		nlohmann::json caps = nlohmann::json::array();
+		for(const auto &[h, t] : max_tbr_by_height)
+			caps.push_back(nlohmann::json::object({{"height", h}, {"tbr", t}}));
+		j["max_tbr_by_height"] = caps;
+	}
 	j["merge_sections"] = merge_sections;
 	j["merge_mode"] = merge_mode;
 	{
@@ -460,6 +473,18 @@ void settings_t::from_jpreset(const nlohmann::json &j)
 	max_tbr = j.value("max_tbr", 0.0);
 	cookie_profile = j.value("cookie_profile", std::string {});
 	max_retries = j.value("max_retries", 3u);
+	default_audio_lang = j.value("default_audio_lang", std::string {});
+	page_size = j.value("page_size", 50u);
+	report_window = j.value("report_window", true);
+	player_path = j.value("player_path", std::string {});
+	player_args = j.value("player_args", std::string {});
+	audio_low_kbps = j.value("audio_low_kbps", 48.0);
+	audio_sample_rate = j.value("audio_sample_rate", 48000u);
+	max_tbr_by_height.clear();
+	if(j.contains("max_tbr_by_height") && j["max_tbr_by_height"].is_array())
+		for(const auto &e : j["max_tbr_by_height"])
+			if(e.is_object())
+				max_tbr_by_height.emplace_back(e.value("height", 0u), e.value("tbr", 0.0));
 	merge_sections = j.value("merge_sections", false);
 	merge_mode = j.value("merge_mode", 0u);
 	site_profiles.clear();

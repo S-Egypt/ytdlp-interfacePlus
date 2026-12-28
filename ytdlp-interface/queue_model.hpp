@@ -26,7 +26,7 @@ namespace queue_model
 
 	// Keys this model owns.
 	inline constexpr const char *keys[] {
-		"model_schema", "status", "error", "source", "date_added", "include", "started_by_user", "preset",
+		"model_schema", "state", "model_error", "source", "date_added", "include", "started_by_user", "preset",
 		"sections_selected", "sections_done", "size_original", "size_selected", "size_downloaded",
 		"output_files", "partial_file",
 	};
@@ -89,8 +89,8 @@ namespace queue_model
 	inline fields read(const json &record)
 	{
 		fields f;
-		f.state = from_text(detail::get<std::string>(record, "status", "queued"));
-		f.error = detail::get<std::string>(record, "error", "");
+		f.state = from_text(detail::get<std::string>(record, "state", "queued"));
+		f.error = detail::get<std::string>(record, "model_error", "");
 		f.source = detail::get<std::string>(record, "source", "app");
 		f.date_added = detail::get<std::string>(record, "date_added", "");
 		f.include = detail::get<bool>(record, "include", true);
@@ -112,8 +112,8 @@ namespace queue_model
 	inline void write(json &record, const fields &f)
 	{
 		record["model_schema"] = schema_version;
-		record["status"] = to_text(f.state);
-		record["error"] = f.error;
+		record["state"] = to_text(f.state);
+		record["model_error"] = f.error;
 		record["source"] = f.source;
 		record["date_added"] = f.date_added;
 		record["include"] = f.include;
@@ -126,6 +126,16 @@ namespace queue_model
 		record["size_downloaded"] = f.size_downloaded;
 		record["output_files"] = f.output_files;
 		record["partial_file"] = f.partial_file;
+	}
+
+	// The existing code rebuilds a record from its own fields when it saves an item, which would drop
+	// the model's keys. This copies them from the stored record into the new one.
+	inline void keep_model_fields(const json &stored, json &incoming)
+	{
+		if(!stored.is_object() || !incoming.is_object()) return;
+		for(const char *key : keys)
+			if(stored.contains(key) && !incoming.contains(key))
+				incoming[key] = stored[key];
 	}
 
 	// Upgrades an old record in place. Returns true if anything changed.

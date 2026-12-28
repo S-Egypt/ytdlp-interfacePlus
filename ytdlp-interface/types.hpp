@@ -117,6 +117,14 @@ struct settings_t
 	std::filesystem::path archive_path;
 	std::vector<std::pair<std::string, std::string>> site_profiles; // host rule -> preset name
 	std::string cookie_profile; // browser profile folder, e.g. "Default" or "Profile 1"
+	std::string default_audio_lang; // preferred audio language code, e.g. "en"; empty = no preference
+	unsigned page_size {50};          // queue items per page
+	bool report_window {true};        // show the output review report window
+	std::string player_path;          // external player; empty = system default
+	std::string player_args;          // extra arguments for the external player
+	double audio_low_kbps {48};       // target bitrate for the low audio default
+	unsigned audio_sample_rate {48000};
+	std::vector<std::pair<unsigned, double>> max_tbr_by_height; // height -> max kbps; reaching it selects the lower height
 	bool merge_sections {false};
 	unsigned merge_mode {0}; // 0 = stream copy (fast), 1 = re-encode (exact)
 	unsigned ratelim_unit {1}, pref_res {0}, pref_video {0}, pref_audio {0}, cbtheme {2}, max_argsets {10}, max_outpaths {10},

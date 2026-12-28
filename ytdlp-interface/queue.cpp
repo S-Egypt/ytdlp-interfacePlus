@@ -1249,6 +1249,7 @@ void GUI::queue_save_item(gui_bottom &bottom, const qline_t &columns, bool inclu
 			{"eta", idle ? columns[3] : "---"}, {"format", columns[4]},
 			{"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}
 		};
+		queue_model::keep_model_fields(queue_store().read_data(nana::to_utf8(bottom.url)), data);
 		if(!queue_store().save_data(nana::to_utf8(bottom.url), std::move(data)))
 			queue_write_failed = true;
 	}

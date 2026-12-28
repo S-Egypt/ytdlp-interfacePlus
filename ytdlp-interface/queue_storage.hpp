@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "json.hpp"
+#include "queue_model.hpp"
 
 namespace queue_storage
 {
@@ -154,9 +155,19 @@ namespace queue_storage
 		json read_data(const std::string &url) const
 		{
 			auto record = unpack_item(read_json(data_path(url)));
-			if(record.is_object() && record.contains("url") && record["url"] == url && record.contains("data"))
-				return std::move(record["data"]);
-			return {};
+			if(!(record.is_object() && record.contains("url") && record["url"] == url && record.contains("data")))
+				return {};
+			auto data = std::move(record["data"]); // not braces: json braces would wrap the value in an array
+			const bool upgraded {queue_model::upgrade(data)};
+			const auto issues {queue_model::recalculate(data,
+				[](const fs::path &p) { std::error_code e; return fs::exists(p, e); },
+				[](const fs::path &p) { std::error_code e; const auto n {fs::file_size(p, e)}; return e ? std::uint64_t {0} : static_cast<std::uint64_t>(n); })};
+			if(upgraded || !issues.empty())
+			{
+				if(upgraded) queue_model::backup(data_path(url));
+				write(data_path(url), {{"url", url}, {"data", data}}, true);
+			}
+			return data;
 		}
 
 		bool save_data(const std::string &url, json data) const
